@@ -1865,7 +1865,7 @@ describe("PATCH /songs/:id/pedals/:configId (update_a_song_pedal_s_parameter_val
         ${user.id},
         ${pedal.id},
         'Lead',
-        ${JSON.stringify({ level: 5, boost: true })}::jsonb
+        ${JSON.stringify({ level: 5, boost: true })}::text::jsonb
       )
       RETURNING id
     `;

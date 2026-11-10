@@ -54,7 +54,7 @@ async function directInsertConfig(
   const db = getDb();
   const [row] = await db<{ id: string }[]>`
     INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config)
-    VALUES (${songId}, ${userId}, ${pedalCatalogId}, ${label}, ${JSON.stringify(config)}::jsonb)
+    VALUES (${songId}, ${userId}, ${pedalCatalogId}, ${label}, ${JSON.stringify(config)}::text::jsonb)
     RETURNING id
   `;
   return { configId: row.id };
@@ -206,10 +206,10 @@ describe("song-pedal-config-service", () => {
       expect(result.config).toEqual({ gain: 7, tone: "bright", switches: { top: "on" } });
 
       const db = getDb();
-      const [row] = await db<{ config: string }[]>`
+      const [row] = await db<{ config: unknown }[]>`
         SELECT config FROM song_pedal_configs WHERE id = ${result.id}
       `;
-      expect(JSON.parse(row.config)).toEqual({
+      expect(row.config).toEqual({
         gain: 7,
         tone: "bright",
         switches: { top: "on" },
@@ -220,7 +220,9 @@ describe("song-pedal-config-service", () => {
       const { userId } = await makeUser();
       const { songId } = await seedSong(userId);
       const { pedalId } = await seedPedal();
+      const db = getDb();
 
+      const before = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
       for (const badConfig of ["text", 42, true, [1, 2, 3], null]) {
         await expect(
           createSongPedalConfig(userId, songId, {
@@ -230,6 +232,8 @@ describe("song-pedal-config-service", () => {
           }),
         ).rejects.toBeInstanceOf(SongPedalConfigError);
       }
+      const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
+      expect(after[0].c).toBe(before[0].c);
     });
 
     test("omitted config defaults to {} (R8)", async () => {
@@ -244,10 +248,10 @@ describe("song-pedal-config-service", () => {
 
       expect(result.config).toEqual({});
       const db = getDb();
-      const [row] = await db<{ config: string }[]>`
+      const [row] = await db<{ config: unknown }[]>`
         SELECT config FROM song_pedal_configs WHERE id = ${result.id}
       `;
-      expect(JSON.parse(row.config)).toEqual({});
+      expect(row.config).toEqual({});
     });
 
     test("valid input returns SongPedalConfigDto with expected fields; user_id matches caller (R1)", async () => {
@@ -546,6 +550,23 @@ describe("song-pedal-config-service", () => {
       }
     });
 
+    test("patching the same row twice lands both merges and leaves the row a jsonb object", async () => {
+      const { userId, songId, configId } = await seedPatchCase("r1-merge-twice");
+
+      const first = await updateSongPedalConfig(userId, songId, configId, { config: { gain: 3 } });
+      expect(first.config).toEqual({ gain: 3, boost: true, mode: "A" });
+
+      const second = await updateSongPedalConfig(userId, songId, configId, { config: { mode: "B" } });
+      expect(second.config).toEqual({ gain: 3, boost: true, mode: "B" });
+
+      const [row] = await getDb()<{ type: string; config: unknown }[]>`
+        SELECT jsonb_typeof(config) AS type, config
+        FROM song_pedal_configs WHERE id = ${configId}
+      `;
+      expect(row!.type).toBe("object");
+      expect(row!.config).toEqual({ gain: 3, boost: true, mode: "B" });
+    });
+
     test("d: label and pedal_catalog_id in the body are ignored (R1 d)", async () => {
       const { userId, songId, configId, pedalId } = await seedPatchCase("r1-d");
       const { pedalId: otherPedalId } = await seedPedal();
@@ -575,6 +596,23 @@ describe("song-pedal-config-service", () => {
       expect(dto.createdAt).toBe(String(before.created_at));
       expect(new Date(dto.updatedAt).getTime()).toBeGreaterThan(
         new Date(String(before.updated_at)).getTime(),
+      );
+    });
+
+    test("an empty PATCH keeps the config and moves updatedAt forward (R1 c)", async () => {
+      const { userId, songId, configId } = await seedPatchCase("r1-c-empty");
+      const db = getDb();
+      await db`UPDATE song_pedal_configs SET updated_at = '2020-01-01T00:00:00Z' WHERE id = ${configId}`;
+
+      const dto = await updateSongPedalConfig(userId, songId, configId, { config: {} });
+
+      expect(dto.config).toEqual(stored);
+      expect(new Date(dto.updatedAt).getTime()).toBeGreaterThan(Date.parse("2020-01-01T00:00:00Z"));
+      const [row] = await db<{ updated_at: unknown }[]>`
+        SELECT updated_at FROM song_pedal_configs WHERE id = ${configId}
+      `;
+      expect(new Date(String(row!.updated_at)).getTime()).toBeGreaterThan(
+        Date.parse("2020-01-01T00:00:00Z"),
       );
     });
 
@@ -860,7 +898,7 @@ describe("song-pedal-config-service", () => {
         ["a-gain", { gain: 5, boost: true, mode: "A" }],
         ["d-boost", { gain: 8, boost: false, mode: "B" }],
         ["f-mode", { gain: 0, boost: true, mode: "A" }],
-        ["i-empty", { gain: 10, boost: false, mode: "B" }],
+        ["i-max-gain", { gain: 10, boost: false, mode: "B" }],
       ];
       for (const [label, config] of cases) {
         const { userId } = await makeUser(`r5-${label}`);
@@ -874,10 +912,10 @@ describe("song-pedal-config-service", () => {
           config,
         });
         expect(result.config).toEqual(config);
-        const [row] = await db<{ config: string }[]>`
+        const [row] = await db<{ config: unknown }[]>`
           SELECT config FROM song_pedal_configs WHERE id = ${result.id}
         `;
-        expect(JSON.parse(row.config)).toEqual(config);
+        expect(row.config).toEqual(config);
         const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
         expect(after[0].c).toBe(before[0].c + 1);
       }
@@ -1040,7 +1078,7 @@ describe("song-pedal-config-service", () => {
       ]);
       const [direct] = await getDb()<{ id: string }[]>`
         INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config)
-        VALUES (${songId}, ${userId}, ${pedalId}, 'Old freeform', ${JSON.stringify({ gain: 99 })}::jsonb)
+        VALUES (${songId}, ${userId}, ${pedalId}, 'Old freeform', ${JSON.stringify({ gain: 99 })}::text::jsonb)
         RETURNING id
       `;
 
