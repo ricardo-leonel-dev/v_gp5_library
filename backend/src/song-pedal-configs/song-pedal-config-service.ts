@@ -143,7 +143,7 @@ export async function createSongPedalConfig(
   assertConfigFitsPedal(config, config, pedalParameters);
 
   const [row] = await db<Parameters<typeof toSongPedalConfigDto>[0][]>`INSERT INTO song_pedal_configs (id, song_id, user_id, pedal_catalog_id, label, config)
-    VALUES (${crypto.randomUUID()}, ${songId}, ${userId}, ${input.pedalCatalogId}, ${input.label}, ${JSON.stringify(config)}::jsonb)
+    VALUES (${crypto.randomUUID()}, ${songId}, ${userId}, ${input.pedalCatalogId}, ${input.label}, ${JSON.stringify(config)}::text::jsonb)
     RETURNING id, song_id, pedal_catalog_id, label, config, created_at, updated_at`;
 
   return toSongPedalConfigDto(row as Parameters<typeof toSongPedalConfigDto>[0]);
@@ -235,8 +235,9 @@ export async function updateSongPedalConfig(
   assertConfigFitsPedal(sent, merged, parseStoredParameters(row.parameters));
 
   // jsonb `||` merges the sent keys in atomically, so concurrent patches on different keys both land.
-  // `::text::jsonb` (not `::jsonb`) is required because Bun.sql binds a JS string as a jsonb *string*,
-  // and `config #>> '{}'` unwraps rows written the same way before merging into them.
+  // `::text::jsonb` (not `::jsonb`) is required because Bun.sql binds a JS string as a jsonb *string*.
+  // Rows are jsonb objects since migration 0011, so the `CASE` branch below no longer fires; it stays
+  // as the safety net for rows written before that migration.
   const updated = await db<Parameters<typeof toSongPedalConfigDto>[0][]>`
     UPDATE song_pedal_configs
     SET config = (CASE WHEN jsonb_typeof(config) = 'string' THEN (config #>> '{}')::jsonb ELSE config END)

@@ -49,6 +49,7 @@ describe("migrate", () => {
       "0008_pedal_parameters.sql",
       "0009_pedal_image_mime_type.sql",
       "0010_pedal_catalog_metadata.sql",
+      "0011_song_pedal_config_object.sql",
     ]);
 
     await migrate(); // must not throw, must not duplicate rows
@@ -724,6 +725,69 @@ describe("migrate", () => {
         SELECT brand FROM pedal_catalog WHERE id = ${boss!.id}
       `;
       expect(bossRow!.brand).toBe("Boss");
+    } finally {
+      await db.unsafe(sql);
+    }
+  });
+
+  test("0011 turns string configs into objects, keeps updated_at, and re-runs", async () => {
+    const db = getDb();
+    const sql = await readFile(
+      path.join(import.meta.dir, "migrations", "0011_song_pedal_config_object.sql"),
+      "utf8",
+    );
+    const song = await insertSong(db);
+    const [owner] = await db<{ user_id: string }[]>`SELECT user_id FROM songs WHERE id = ${song.id}`;
+    const [pedal] = await db<{ id: string }[]>`
+      INSERT INTO pedal_catalog (name, brand) VALUES (${`cfg-${crypto.randomUUID()}`}, 'Test Brand')
+      RETURNING id
+    `;
+
+    await db`ALTER TABLE song_pedal_configs DROP CONSTRAINT IF EXISTS song_pedal_configs_config_is_object`;
+    try {
+      const liveText = JSON.stringify({ gain: 3, mode: "A" });
+      const deletedText = JSON.stringify({ boost: true });
+      const [live] = await db<{ id: string }[]>`
+        INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config, updated_at)
+        VALUES (${song.id}, ${owner!.user_id}, ${pedal!.id}, 'Legacy', to_jsonb(${liveText}::text), '2020-01-01T00:00:00Z')
+        RETURNING id
+      `;
+      const [deleted] = await db<{ id: string }[]>`
+        INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config, updated_at, deleted_at)
+        VALUES (${song.id}, ${owner!.user_id}, ${pedal!.id}, 'Gone', to_jsonb(${deletedText}::text), '2020-01-01T00:00:00Z', NOW())
+        RETURNING id
+      `;
+
+      await db.unsafe(sql);
+      await db.unsafe(sql);
+
+      const [liveRow] = await db<{ type: string; config: unknown; updated_at: Date }[]>`
+        SELECT jsonb_typeof(config) AS type, config, updated_at
+        FROM song_pedal_configs WHERE id = ${live!.id}
+      `;
+      expect(liveRow!.type).toBe("object");
+      expect(liveRow!.config).toEqual({ gain: 3, mode: "A" });
+      expect(liveRow!.updated_at.getTime()).toBe(Date.parse("2020-01-01T00:00:00Z"));
+
+      const [deletedRow] = await db<{ type: string; config: unknown }[]>`
+        SELECT jsonb_typeof(config) AS type, config
+        FROM song_pedal_configs WHERE id = ${deleted!.id}
+      `;
+      expect(deletedRow!.type).toBe("object");
+      expect(deletedRow!.config).toEqual({ boost: true });
+
+      const [constraint] = await db<{ conname: string }[]>`
+        SELECT conname FROM pg_constraint WHERE conname = 'song_pedal_configs_config_is_object'
+      `;
+      expect(constraint!.conname).toBe("song_pedal_configs_config_is_object");
+
+      const rejected = await captureError(
+        db`
+          INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config)
+          VALUES (${song.id}, ${owner!.user_id}, ${pedal!.id}, 'Raw', to_jsonb(${JSON.stringify({ gain: 1 })}::text))
+        `,
+      );
+      expect(sqlState(rejected)).toBe("23514");
     } finally {
       await db.unsafe(sql);
     }
