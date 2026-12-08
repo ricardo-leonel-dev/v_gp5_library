@@ -135,6 +135,33 @@
       "detach_failed": "No se pudo quitar el pedal. Inténtalo de nuevo."
     }
   },
+  "pedalParameters": {
+    "legend": "Parámetros",
+    "hint": "Agrega cada perilla e interruptor del pedal, con el nombre impreso en él.",
+    "row_legend": "Parámetro {{position}}",
+    "label_field": "Nombre",
+    "label_placeholder": "p. ej. Feedback",
+    "type_field": "Tipo",
+    "types": {
+      "knob": "Perilla",
+      "switch": "Interruptor"
+    },
+    "min_field": "Mín.",
+    "max_field": "Máx.",
+    "add": "Agregar parámetro",
+    "remove_aria": "Quitar {{label}}",
+    "remove_aria_unnamed": "Quitar parámetro {{position}}",
+    "limit_reached": "Puedes agregar hasta 30 parámetros.",
+    "errors": {
+      "label_required": "Escribe un nombre para este parámetro.",
+      "label_unsupported": "Usa al menos una letra o un número.",
+      "label_duplicate": "Otro parámetro ya tiene este nombre.",
+      "label_too_long": "Usa 255 caracteres o menos.",
+      "min_invalid": "El mínimo debe ser un número entero.",
+      "max_invalid": "El máximo debe ser un número entero.",
+      "range_invalid": "El mínimo debe ser menor que el máximo."
+    }
+  },
   "pedalButton": {
     "connect": "Conectar al GP-5",
     "connecting": "Conectando…",

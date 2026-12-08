@@ -1,0 +1,259 @@
+<fieldset *transloco="let t" class="min-w-0" data-testid="pedal-parameter-editor">
+  <legend
+    #legendMarker
+    class="text-sm font-medium text-slate-700 dark:text-slate-300"
+    data-testid="parameter-legend"
+  >
+    {{ t('pedalParameters.legend') }}
+  </legend>
+  <p
+    class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+    data-testid="parameter-hint"
+  >
+    {{ t('pedalParameters.hint') }}
+  </p>
+
+  <ul
+    class="mt-2 divide-y divide-slate-200 rounded-lg bg-white ring-1 ring-inset ring-slate-200 dark:divide-slate-700 dark:bg-slate-800 dark:ring-slate-700"
+    data-testid="parameter-list"
+  >
+    @for (row of rows(); track row.id; let i = $index) {
+      <fieldset
+        class="grid min-w-0 m-0 border-0 grid-cols-[2rem_minmax(0,1fr)_2rem] gap-x-3 gap-y-2 px-3 py-3 sm:grid-cols-[2rem_minmax(0,1fr)_8rem_5rem_5rem_2rem] sm:items-start"
+        data-testid="parameter-row"
+        [attr.data-row-id]="row.id"
+      >
+        <!-- Each row is its own fieldset with an sr-only legend so AT users
+             can tell "Name / Type / Min / Max" apart between rows (design
+             §4 "Accessibility" + "Visual direction"; spec R8 + design.md
+             line 291). -->
+        <legend class="sr-only">{{ t('pedalParameters.row_legend', { position: position(i) }) }}</legend>
+        <!-- Type glyph plate -->
+        <span
+          class="mt-5 flex size-8 shrink-0 items-center justify-center rounded-md bg-slate-700 shadow-[inset_0_-2px_0_rgba(0,0,0,0.25)] dark:bg-slate-600 sm:mt-5"
+          aria-hidden="true"
+          data-testid="parameter-plate"
+        >
+          @switch (row.type) {
+            @case ('knob') {
+              <svg
+                viewBox="0 0 12 12"
+                class="size-4 text-slate-200"
+                aria-hidden="true"
+                data-testid="parameter-glyph-knob"
+              >
+                <circle
+                  cx="6"
+                  cy="6"
+                  r="4.5"
+                  fill="currentColor"
+                  fill-opacity="0.25"
+                  stroke="currentColor"
+                  stroke-opacity="0.7"
+                ></circle>
+                <line
+                  x1="6"
+                  y1="6"
+                  x2="6"
+                  y2="2.5"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                ></line>
+              </svg>
+            }
+            @case ('switch') {
+              <svg
+                viewBox="0 0 12 12"
+                class="size-4 text-slate-200"
+                aria-hidden="true"
+                data-testid="parameter-glyph-switch"
+              >
+                <rect
+                  x="2"
+                  y="4"
+                  width="8"
+                  height="4"
+                  rx="2"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-opacity="0.7"
+                ></rect>
+                <circle cx="8" cy="6" r="1.5" fill="currentColor"></circle>
+              </svg>
+            }
+          }
+        </span>
+
+        <!-- Label field (always shown) -->
+        <div class="min-w-0">
+          <label
+            [attr.for]="'parameter-label-' + row.id"
+            class="text-xs font-medium text-slate-600 dark:text-slate-400"
+            data-testid="parameter-label-field-label"
+          >
+            {{ t('pedalParameters.label_field') }}
+          </label>
+          <input
+            #rowLabelInput
+            [id]="'parameter-label-' + row.id"
+            type="text"
+            class="mt-1 block w-full rounded-md bg-white px-3 py-2 text-sm text-slate-900 ring-1 ring-inset ring-slate-300 placeholder:text-slate-400 focus:outline-2 focus:outline-indigo-600 aria-[invalid=true]:ring-red-500 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-600"
+            [value]="row.label"
+            [attr.aria-invalid]="labelAria(row.id)"
+            [attr.aria-describedby]="labelDescribedBy(row.id)"
+            [attr.data-testid]="'parameter-label-' + row.id"
+            [attr.data-row-id]="row.id"
+            [placeholder]="t('pedalParameters.label_placeholder')"
+            (input)="onLabelInput($any($event.target).value, row.id)"
+            (blur)="onLabelBlur(row.id)"
+          />
+          @if (labelErrorFor(row.id); as err) {
+            <p
+              [id]="'parameter-label-error-' + row.id"
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+              [attr.data-testid]="'parameter-label-error-' + row.id"
+              role="alert"
+            >
+              {{ t('pedalParameters.errors.' + err) }}
+            </p>
+          }
+        </div>
+
+        <!-- Type select (always shown) -->
+        <div class="min-w-0">
+          <label
+            [attr.for]="'parameter-type-' + row.id"
+            class="text-xs font-medium text-slate-600 dark:text-slate-400"
+          >
+            {{ t('pedalParameters.type_field') }}
+          </label>
+          <select
+            [id]="'parameter-type-' + row.id"
+            class="mt-1 block w-full rounded-md bg-white px-3 py-2 pr-8 text-sm text-slate-900 ring-1 ring-inset ring-slate-300 focus:outline-2 focus:outline-indigo-600 aria-[invalid=true]:ring-red-500 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-600"
+            [value]="row.type"
+            [attr.data-testid]="'parameter-type'"
+            (change)="onTypeChange($any($event.target).value, row.id)"
+          >
+            @for (type of types; track type) {
+              <option [value]="type">{{ t(rowTypeName(type)) }}</option>
+            }
+          </select>
+        </div>
+
+        <!-- Type-specific range fields (knob only) -->
+        @switch (row.type) {
+          @case ('knob') {
+            <div class="min-w-0">
+              <label
+                [attr.for]="'parameter-min-' + row.id"
+                class="text-xs font-medium text-slate-600 dark:text-slate-400"
+              >
+                {{ t('pedalParameters.min_field') }}
+              </label>
+              <input
+                [id]="'parameter-min-' + row.id"
+                type="text"
+                inputmode="numeric"
+                class="mt-1 block w-full rounded-md bg-white px-3 py-2 text-sm tabular-nums text-slate-900 ring-1 ring-inset ring-slate-300 focus:outline-2 focus:outline-indigo-600 aria-[invalid=true]:ring-red-500 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-600"
+                [value]="row.min"
+                [attr.aria-invalid]="minAria(row.id)"
+                [attr.aria-describedby]="rangeDescribedBy(row.id)"
+                [attr.data-testid]="'parameter-min-' + row.id"
+                (input)="onMinInput($any($event.target).value, row.id)"
+              />
+            </div>
+            <div class="min-w-0">
+              <label
+                [attr.for]="'parameter-max-' + row.id"
+                class="text-xs font-medium text-slate-600 dark:text-slate-400"
+              >
+                {{ t('pedalParameters.max_field') }}
+              </label>
+              <input
+                [id]="'parameter-max-' + row.id"
+                type="text"
+                inputmode="numeric"
+                class="mt-1 block w-full rounded-md bg-white px-3 py-2 text-sm tabular-nums text-slate-900 ring-1 ring-inset ring-slate-300 focus:outline-2 focus:outline-indigo-600 aria-[invalid=true]:ring-red-500 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-600"
+                [value]="row.max"
+                [attr.aria-invalid]="maxAria(row.id)"
+                [attr.aria-describedby]="rangeDescribedBy(row.id)"
+                [attr.data-testid]="'parameter-max-' + row.id"
+                (input)="onMaxInput($any($event.target).value, row.id)"
+              />
+            </div>
+          }
+          @case ('switch') {
+            <!-- Switch has no range fields. On wide screens, leave two
+                 empty grid cells so label / type stay aligned with knob
+                 rows. -->
+            <div class="hidden sm:block"></div>
+            <div class="hidden sm:block"></div>
+          }
+        }
+
+        <!-- Remove button -->
+        <button
+          type="button"
+          class="inline-flex size-8 shrink-0 items-center justify-center self-start rounded-md text-slate-500 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 hover:text-red-700 dark:text-slate-400 dark:ring-slate-600 dark:hover:bg-slate-700 dark:hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-500 sm:mt-5"
+          [disabled]="removeDisabled()"
+          [attr.aria-label]="
+            removeAriaKey(row) === 'remove_aria'
+              ? t('pedalParameters.remove_aria', { label: removeAriaLabel(row) })
+              : t('pedalParameters.remove_aria_unnamed', { position: position(i) })
+          "
+          [attr.data-testid]="'parameter-remove'"
+          (click)="removeRow(row.id)"
+        >
+          <svg viewBox="0 0 12 12" class="size-3" aria-hidden="true">
+            <line x1="2" y1="2" x2="10" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></line>
+            <line x1="10" y1="2" x2="2" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></line>
+          </svg>
+        </button>
+      </fieldset>
+    }
+  </ul>
+
+  <button
+    type="button"
+    class="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs font-medium text-indigo-700 hover:border-indigo-400 hover:bg-indigo-50/50 dark:border-slate-600 dark:text-indigo-300 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-300 disabled:hover:bg-transparent dark:disabled:hover:border-slate-600"
+    [disabled]="addDisabled()"
+    [attr.aria-describedby]="addDescribedBy()"
+    data-testid="parameter-add"
+    (click)="addRow()"
+  >
+    <svg viewBox="0 0 12 12" class="size-3" aria-hidden="true">
+      <line x1="6" y1="2" x2="6" y2="10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></line>
+      <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></line>
+    </svg>
+    {{ t('pedalParameters.add') }}
+  </button>
+
+  @if (atRowLimit()) {
+    <p
+      id="parameter-limit-hint"
+      class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+      data-testid="parameter-limit-hint"
+    >
+      {{ t('pedalParameters.limit_reached') }}
+    </p>
+  }
+
+  <!-- R8 range error message (one per row). The editor uses one
+       shared slot per row: `rangeDescribedBy` wires aria-describedby of
+       every range input to this id, so AT users hear the message. -->
+  @for (row of rows(); track row.id) {
+    @if (fieldErrorsFor(row.id).length > 0) {
+      <p
+        [id]="'parameter-range-error-' + row.id"
+        class="sr-only"
+        [attr.data-testid]="'parameter-range-error-' + row.id"
+        role="alert"
+      >
+        @for (err of fieldErrorsFor(row.id); track err) {
+          {{ t('pedalParameters.errors.' + err) + ' ' }}
+        }
+      </p>
+    }
+  }
+</fieldset>

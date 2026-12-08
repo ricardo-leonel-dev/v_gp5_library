@@ -86,6 +86,30 @@ const REQUIRED_KEYS = [
   'songPedals.errors.detach_failed',
 ];
 
+const REQUIRED_PEDAL_PARAMETERS_KEYS = [
+  'pedalParameters.legend',
+  'pedalParameters.hint',
+  'pedalParameters.row_legend',
+  'pedalParameters.label_field',
+  'pedalParameters.label_placeholder',
+  'pedalParameters.type_field',
+  'pedalParameters.types.knob',
+  'pedalParameters.types.switch',
+  'pedalParameters.min_field',
+  'pedalParameters.max_field',
+  'pedalParameters.add',
+  'pedalParameters.remove_aria',
+  'pedalParameters.remove_aria_unnamed',
+  'pedalParameters.limit_reached',
+  'pedalParameters.errors.label_required',
+  'pedalParameters.errors.label_unsupported',
+  'pedalParameters.errors.label_duplicate',
+  'pedalParameters.errors.label_too_long',
+  'pedalParameters.errors.min_invalid',
+  'pedalParameters.errors.max_invalid',
+  'pedalParameters.errors.range_invalid',
+];
+
 describe('i18n parity under songPedals (F36 R13)', () => {
   const en = loadTranslations('en');
   const es = loadTranslations('es');
@@ -111,6 +135,41 @@ describe('i18n parity under songPedals (F36 R13)', () => {
     for (const lang of ['en', 'es'] as const) {
       const json = lang === 'en' ? en : es;
       for (const key of REQUIRED_KEYS) {
+        expect({ lang, key, type: typeof getLeafValue(json, key) }).toEqual({
+          lang,
+          key,
+          type: 'string',
+        });
+      }
+    }
+  });
+});
+
+describe('i18n parity under pedalParameters (F41 R11)', () => {
+  const en = loadTranslations('en');
+  const es = loadTranslations('es');
+
+  it('en and es have identical leaf paths under pedalParameters', () => {
+    const enPaths = leafPathsForNamespace(en, 'pedalParameters');
+    const esPaths = leafPathsForNamespace(es, 'pedalParameters');
+    expect(esPaths).toEqual(enPaths);
+  });
+
+  for (const lang of ['en', 'es'] as const) {
+    it(`every pedalParameters leaf in ${lang} is a non-empty string`, () => {
+      const json = lang === 'en' ? en : es;
+      for (const path of leafPathsForNamespace(json, 'pedalParameters')) {
+        const v = getLeafValue(json, path);
+        expect(typeof v).toBe('string');
+        expect((v as string).length).toBeGreaterThan(0);
+      }
+    });
+  }
+
+  it('every key listed in design.md "UI copy" is present in both languages', () => {
+    for (const lang of ['en', 'es'] as const) {
+      const json = lang === 'en' ? en : es;
+      for (const key of REQUIRED_PEDAL_PARAMETERS_KEYS) {
         expect({ lang, key, type: typeof getLeafValue(json, key) }).toEqual({
           lang,
           key,
