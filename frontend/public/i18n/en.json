@@ -135,6 +135,33 @@
       "detach_failed": "Couldn't detach the pedal. Try again."
     }
   },
+  "pedalParameters": {
+    "legend": "Parameters",
+    "hint": "Add each knob and switch the pedal has, named as printed on it.",
+    "row_legend": "Parameter {{position}}",
+    "label_field": "Name",
+    "label_placeholder": "e.g. Feedback",
+    "type_field": "Type",
+    "types": {
+      "knob": "Knob",
+      "switch": "Switch"
+    },
+    "min_field": "Min",
+    "max_field": "Max",
+    "add": "Add parameter",
+    "remove_aria": "Remove {{label}}",
+    "remove_aria_unnamed": "Remove parameter {{position}}",
+    "limit_reached": "You can add up to 30 parameters.",
+    "errors": {
+      "label_required": "Enter a name for this parameter.",
+      "label_unsupported": "Use at least one letter or number.",
+      "label_duplicate": "Another parameter already has this name.",
+      "label_too_long": "Use 255 characters or fewer.",
+      "min_invalid": "Min must be a whole number.",
+      "max_invalid": "Max must be a whole number.",
+      "range_invalid": "Min must be lower than max."
+    }
+  },
   "pedalButton": {
     "connect": "Connect to GP-5",
     "connecting": "Connecting…",
