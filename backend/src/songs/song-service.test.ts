@@ -1,4 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
+import { first, must } from "../testing/must";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -39,7 +40,7 @@ function presetFile(index = 0, filename = "preset.prst"): UploadedFile {
   return {
     filename,
     mimeType: "application/octet-stream",
-    bytes: new Uint8Array(fixtureBytes[index]!),
+    bytes: new Uint8Array(must(fixtureBytes[index], "fixture bytes")),
   };
 }
 
@@ -47,7 +48,7 @@ function presetFile(index = 0, filename = "preset.prst"): UploadedFile {
 // fixture 0 and overwriting bytes 0x19..0x28 with the name NUL-padded. Keeps
 // the GP-5 magic intact so readPresetName returns the new name.
 function presetFileWithName(name: string, filename = "custom.prst"): UploadedFile {
-  const bytes = new Uint8Array(fixtureBytes[0]!);
+  const bytes = new Uint8Array(must(fixtureBytes[0], "fixture bytes"));
   const slot = bytes.subarray(PRST_NAME_OFFSET, PRST_NAME_OFFSET + PRST_NAME_MAX_LENGTH);
   for (let i = 0; i < PRST_NAME_MAX_LENGTH; i++) slot[i] = 0;
   for (let i = 0; i < Math.min(name.length, PRST_NAME_MAX_LENGTH); i++) {
@@ -112,9 +113,9 @@ async function snapshotSong(
            original_filename
     FROM song_files WHERE song_id = ${songId} ORDER BY id
   `;
-  const [song] = await db<{ updated_at: string }[]>`
+  const song = first(await db<{ updated_at: string }[]>`
     SELECT updated_at FROM songs WHERE id = ${songId}
-  `;
+  `, "song");
   return {
     files: files.map((f) => ({ ...f, sort_order: Number(f.sort_order) })),
     updatedAt: String(song!.updated_at),
@@ -144,9 +145,9 @@ async function makeUser(emailPrefix = "song-cru", plan: Plan = "premium"):
   Promise<{ userId: string; token: string }> {
   const db = getDb();
   const email = `${emailPrefix}-${crypto.randomUUID()}@example.com`;
-  const [user] = await db<{ id: string }[]>`
+  const user = first(await db<{ id: string }[]>`
     INSERT INTO users (email, password_hash, plan) VALUES (${email}, 'x', ${plan}) RETURNING id
-  `;
+  `, "user");
   const token = await issueToken(user.id, plan);
   return { userId: user.id, token };
 }
@@ -167,7 +168,7 @@ async function seedSong(
     ...override,
   };
   const result = await createSong(userId, input, storage);
-  const [songRow] = await db<{ id: string }[]>`SELECT id FROM songs WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 1`;
+  const songRow = first(await db<{ id: string }[]>`SELECT id FROM songs WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 1`, "songRow");
   return { songId: songRow.id, storage, dir };
 }
 
@@ -210,21 +211,21 @@ describe("song-service", () => {
       expect(result.extraConfig).toEqual({ gain: 1, tone: "bright" });
       expect(result.files).toHaveLength(0);
       expect(result.presets).toHaveLength(1);
-      expect(result.presets[0]!.name).toBe(PRESET_FIXTURES[0].name);
+      expect(result.presets[0]!.name).toBe(first(PRESET_FIXTURES, "PRESET_FIXTURES").name);
       expect(result.presets[0]!.originalFilename).toBe("preset.prst");
       expect(result.presets[0]!.mimeType).toBe("application/octet-stream");
       expect(result.presets[0]!.byteSize).toBe(507);
       expect(result.presets[0]!.sortOrder).toBe(0);
 
-      const [songDbRow] = await db<{ extra_config: string }[]>`
+      const songDbRow = first(await db<{ extra_config: string }[]>`
         SELECT extra_config FROM songs WHERE id = ${result.id}
-      `;
+      `, "songDbRow");
       expect(JSON.parse(songDbRow.extra_config)).toEqual({ gain: 1, tone: "bright" });
 
       const fileRows = await db<{ storage_key: string }[]>`
         SELECT storage_key FROM song_files WHERE song_id = ${result.id} AND kind = 'preset'
       `;
-      const bytes = await storage.get(fileRows[0].storage_key);
+      const bytes = await storage.get(first(fileRows, "fileRows").storage_key);
       expect(bytes).toEqual(preset.bytes);
     });
 
@@ -248,10 +249,10 @@ describe("song-service", () => {
       expect(result).not.toHaveProperty("pedalPresetName");
       expect(result.extraConfig).toEqual({});
 
-      const [songRow] = await db<{
+      const songRow = first(await db<{
         artist: string | null;
         extra_config: string;
-      }[]>`SELECT artist, extra_config FROM songs WHERE id = ${result.id}`;
+      }[]>`SELECT artist, extra_config FROM songs WHERE id = ${result.id}`, "songRow");
       expect(songRow.artist).toBeNull();
       expect(JSON.parse(songRow.extra_config)).toEqual({});
     });
@@ -278,9 +279,12 @@ describe("song-service", () => {
       expect(namFiles.map((f) => f.sortOrder)).toEqual([0, 1]);
 
       const presetBytes = await storage.get(
-        (await db<{ storage_key: string }[]>`
+        first(
+          await db<{ storage_key: string }[]>`
           SELECT storage_key FROM song_files WHERE song_id = ${result.id} AND kind = 'preset'
-        `)[0].storage_key,
+        `,
+          "preset row",
+        ).storage_key,
       );
       const irBytes = await db<{ storage_key: string; original_filename: string }[]>`
         SELECT storage_key, original_filename FROM song_files WHERE song_id = ${result.id} AND kind = 'ir' ORDER BY sort_order
@@ -289,7 +293,7 @@ describe("song-service", () => {
         SELECT storage_key, original_filename FROM song_files WHERE song_id = ${result.id} AND kind = 'nam' ORDER BY sort_order
       `;
 
-      expect(presetBytes).toEqual(fixtureBytes[0]);
+      expect(presetBytes).toEqual(must(fixtureBytes[0], "fixture bytes"));
       expect(irBytes.map((f) => f.original_filename)).toEqual(["a.wav", "b.wav", "c.wav"]);
       expect(namBytes.map((f) => f.original_filename)).toEqual(["x.nam", "y.nam"]);
     });
@@ -312,7 +316,7 @@ describe("song-service", () => {
         ),
       ).rejects.toBeInstanceOf(SongError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM songs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("empty string name -> SongError(400) (R2)", async () => {
@@ -355,10 +359,10 @@ describe("song-service", () => {
       expect((caught as SongError).status).toBe(400);
       expect((caught as SongError).message).toBe("at least one preset file is required");
 
-      const [{ c }] = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM songs WHERE user_id = ${userId}`;
+      const { c } = first(await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM songs WHERE user_id = ${userId}`, "row");
       expect(c).toBe(0);
-      const [{ f }] = await db<{ f: number }[]>`SELECT COUNT(*)::int AS f FROM song_files sf
-        JOIN songs s ON s.id = sf.song_id WHERE s.user_id = ${userId}`;
+      const { f } = first(await db<{ f: number }[]>`SELECT COUNT(*)::int AS f FROM song_files sf
+        JOIN songs s ON s.id = sf.song_id WHERE s.user_id = ${userId}`, "row");
       expect(f).toBe(0);
       expect(await countStoredObjects(dir)).toBe(0);
     });
@@ -377,7 +381,7 @@ describe("song-service", () => {
         storage,
       );
       expect(result.presets.map((p) => [p.sortOrder, p.originalFilename, p.name])).toEqual([
-        [0, "a.prst", PRESET_FIXTURES[0].name],
+        [0, "a.prst", first(PRESET_FIXTURES, "PRESET_FIXTURES").name],
         [1, "b.prst", PRESET_FIXTURES[1].name],
       ]);
     });
@@ -420,7 +424,7 @@ describe("song-service", () => {
       ).rejects.toThrow(SongError);
 
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM songs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("non-object JSON extraConfig (array, string, number, null) -> SongError(400) (R9)", async () => {
@@ -460,7 +464,7 @@ describe("song-service", () => {
 
       const covers = result.files.filter((f) => f.kind === "cover");
       expect(covers).toHaveLength(1);
-      expect(covers[0].originalFilename).toBe("cover.jpg");
+      expect(first(covers, "covers").originalFilename).toBe("cover.jpg");
     });
 
     test("nontrivial extra_config (nested object, array, string, number, boolean, null) round-trips unchanged (R2)", async () => {
@@ -521,7 +525,7 @@ describe("song-service", () => {
       expect((caught as SongError).message).toContain(String(MAX_EXTRA_CONFIG_BYTES));
 
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM songs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("extra_config at exactly MAX_EXTRA_CONFIG_BYTES bytes (valid JSON object) is accepted (R5)", async () => {
@@ -656,7 +660,7 @@ describe("song-service", () => {
       expect(result.id).toBe(songId);
       expect(result.name).toBe("Owned");
       expect(result.files.map((f) => f.kind)).toEqual(["cover", "ir", "nam", "nam"]);
-      expect(result.presets.map((p) => p.name)).toEqual([PRESET_FIXTURES[0].name]);
+      expect(result.presets.map((p) => p.name)).toEqual([first(PRESET_FIXTURES, "PRESET_FIXTURES").name]);
     });
 
     test("nonexistent UUID -> SongError(404) (R17)", async () => {
@@ -787,9 +791,9 @@ describe("song-service", () => {
       });
 
       const db = getDb();
-      const [fileRow] = await db<{ storage_key: string }[]>`
+      const fileRow = first(await db<{ storage_key: string }[]>`
         SELECT storage_key FROM song_files WHERE song_id = ${songId} AND kind = 'preset'
-      `;
+      `, "fileRow");
       await s2.delete(fileRow.storage_key);
 
       await expect(getSongFile(userId, songId, "preset", undefined, s2)).rejects.toThrow(Error);
@@ -828,9 +832,9 @@ describe("song-service", () => {
 
       await deleteSong(userId, songId);
 
-      const [songRow] = await db<{ deleted_at: string | null }[]>`
+      const songRow = first(await db<{ deleted_at: string | null }[]>`
         SELECT deleted_at FROM songs WHERE id = ${songId}
-      `;
+      `, "songRow");
       expect(songRow.deleted_at).not.toBeNull();
 
       const fileRowsAfter = await db<{ deleted_at: string | null; storage_key: string }[]>`
@@ -868,9 +872,9 @@ describe("song-service", () => {
 
       await expect(deleteSong(other, songId)).rejects.toThrow(SongError);
 
-      const [songRow] = await db<{ deleted_at: string | null }[]>`
+      const songRow = first(await db<{ deleted_at: string | null }[]>`
         SELECT deleted_at FROM songs WHERE id = ${songId}
-      `;
+      `, "songRow");
       expect(songRow.deleted_at).toBeNull();
     });
 
@@ -910,9 +914,9 @@ describe("POST /songs end-to-end via app.request (R1)", () => {
   test("multipart FormData with preset returns 201 with song+files shape", async () => {
     const db = getDb();
     const email = `e2e-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const fd = new FormData();
@@ -921,7 +925,7 @@ describe("POST /songs end-to-end via app.request (R1)", () => {
     fd.append("extra_config", '{"foo":"bar"}');
     fd.append(
       "preset",
-      new File([new Uint8Array(fixtureBytes[0]!)], "p.prst", { type: "application/octet-stream" }),
+      new File([new Uint8Array(must(fixtureBytes[0], "fixture bytes"))], "p.prst", { type: "application/octet-stream" }),
     );
 
     const res = await app.request("/songs", {
@@ -943,7 +947,7 @@ describe("POST /songs end-to-end via app.request (R1)", () => {
     expect(body.extraConfig).toEqual({ foo: "bar" });
     expect(body.files).toHaveLength(0);
     expect(body.presets).toHaveLength(1);
-    expect(body.presets[0]!.name).toBe(PRESET_FIXTURES[0].name);
+    expect(body.presets[0]!.name).toBe(first(PRESET_FIXTURES, "PRESET_FIXTURES").name);
     expect(body.presets[0]!.originalFilename).toBe("p.prst");
     expect(body.presets[0]!.byteSize).toBe(507);
     expect(body).not.toHaveProperty("pedalPresetName");
@@ -1001,7 +1005,7 @@ describe("multiple presets per song (multiple_presets_per_song)", () => {
       sendOrder.map((i, pos) => [pos, PRESET_FIXTURES[i]!.name, PRESET_FIXTURES[i]!.file]),
     );
     for (const [pos, row] of rows.entries()) {
-      expect(await storage.get(row.storage_key)).toEqual(fixtureBytes[sendOrder[pos]!]);
+      expect(await storage.get(row.storage_key)).toEqual(must(fixtureBytes[sendOrder[pos]!], "fixture bytes"));
     }
   });
 
@@ -1026,8 +1030,8 @@ describe("multiple presets per song (multiple_presets_per_song)", () => {
     `;
     expect(rows).toHaveLength(2);
     expect(rows[0]!.storage_key).not.toBe(rows[1]!.storage_key);
-    expect(await storage.get(rows[0]!.storage_key)).toEqual(fixtureBytes[0]);
-    expect(await storage.get(rows[1]!.storage_key)).toEqual(fixtureBytes[0]);
+    expect(await storage.get(rows[0]!.storage_key)).toEqual(must(fixtureBytes[0], "fixture bytes"));
+    expect(await storage.get(rows[1]!.storage_key)).toEqual(must(fixtureBytes[0], "fixture bytes"));
     expect(await countStoredObjects(dir)).toBe(2);
   });
 
@@ -1056,10 +1060,10 @@ describe("multiple presets per song (multiple_presets_per_song)", () => {
       "preset file at position 1 has no readable GP-5 preset name",
     );
 
-    const [{ c }] = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM songs WHERE user_id = ${userId}`;
+    const { c } = first(await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM songs WHERE user_id = ${userId}`, "row");
     expect(c).toBe(0);
-    const [{ f }] = await db<{ f: number }[]>`SELECT COUNT(*)::int AS f FROM song_files sf
-      JOIN songs s ON s.id = sf.song_id WHERE s.user_id = ${userId}`;
+    const { f } = first(await db<{ f: number }[]>`SELECT COUNT(*)::int AS f FROM song_files sf
+      JOIN songs s ON s.id = sf.song_id WHERE s.user_id = ${userId}`, "row");
     expect(f).toBe(0);
     expect(await countStoredObjects(dir)).toBe(0);
   });
@@ -1106,9 +1110,9 @@ describe("multiple presets per song (multiple_presets_per_song)", () => {
   test("presets are ordered by sort_order even when rows were inserted out of order (R20)", async () => {
     const { userId } = await makeUser("multi");
     const db = getDb();
-    const [song] = await db<{ id: string }[]>`
+    const song = first(await db<{ id: string }[]>`
       INSERT INTO songs (user_id, name) VALUES (${userId}, 'Out of order') RETURNING id
-    `;
+    `, "song");
     for (const sortOrder of [2, 0, 1]) {
       await db`
         INSERT INTO song_files (song_id, kind, storage_key, original_filename, mime_type, byte_size, sort_order, pedal_preset_name)
@@ -1153,9 +1157,9 @@ describe("multiple presets per song (multiple_presets_per_song)", () => {
     );
     expect(created.files.map((f) => f.kind).sort()).toEqual(["cover", "ir", "ir", "nam"]);
 
-    const [irOne] = await db<{ id: string }[]>`
+    const irOne = first(await db<{ id: string }[]>`
       SELECT id FROM song_files WHERE song_id = ${created.id} AND kind = 'ir' AND sort_order = 1
-    `;
+    `, "irOne");
     await db`UPDATE song_files SET deleted_at = NOW() WHERE id = ${irOne!.id}`;
 
     const fetched = await getSongById(userId, created.id);
@@ -1185,9 +1189,9 @@ describe("multiple presets per song (multiple_presets_per_song)", () => {
     for (const p of bSong.presets) expect(allAPresetIds).not.toContain(p.id);
 
     const db = getDb();
-    const [bare] = await db<{ id: string }[]>`
+    const bare = first(await db<{ id: string }[]>`
       INSERT INTO songs (user_id, name) VALUES (${b}, 'No presets') RETURNING id
-    `;
+    `, "bare");
     const bList = await listSongs(b);
     expect(bList.find((s) => s.id === bare!.id)!.presets).toEqual([]);
     expect(bList.find((s) => s.id === bSong.id)!.presets.map((p) => p.name)).toEqual([
@@ -1201,11 +1205,11 @@ describe("multiple presets per song (multiple_presets_per_song)", () => {
 
     for (const [i, f] of PRESET_FIXTURES.entries()) {
       const out = await getSongFile(userId, created.id, "preset", String(i), storage);
-      expect(out.bytes).toEqual(fixtureBytes[i]);
+      expect(out.bytes).toEqual(must(fixtureBytes[i], "fixture bytes"));
       expect(out.originalFilename).toBe(f.file);
     }
     const dflt = await getSongFile(userId, created.id, "preset", undefined, storage);
-    expect(dflt.bytes).toEqual(fixtureBytes[0]);
+    expect(dflt.bytes).toEqual(must(fixtureBytes[0], "fixture bytes"));
 
     let caught: unknown;
     try {
@@ -1235,9 +1239,9 @@ describe("createSong plan tiers (plan_tiers_songs_and_presets_per_song_limits)",
     const db = getDb();
     const ids: string[] = [];
     for (let i = 0; i < count; i++) {
-      const [row] = await db<{ id: string }[]>`
+      const row = first(await db<{ id: string }[]>`
         INSERT INTO songs (user_id, name) VALUES (${userId}, ${`Existing ${i}`}) RETURNING id
-      `;
+      `, "row");
       ids.push(row!.id);
     }
     return ids;
@@ -1257,11 +1261,11 @@ describe("createSong plan tiers (plan_tiers_songs_and_presets_per_song_limits)",
 
   async function countUserRows(userId: string): Promise<{ songs: number; files: number }> {
     const db = getDb();
-    const [r] = await db<{ songs: number; files: number }[]>`
+    const r = first(await db<{ songs: number; files: number }[]>`
       SELECT (SELECT COUNT(*)::int FROM songs WHERE user_id = ${userId}) AS songs,
              (SELECT COUNT(*)::int FROM song_files sf JOIN songs s ON s.id = sf.song_id
               WHERE s.user_id = ${userId}) AS files
-    `;
+    `, "r");
     return r!;
   }
 
@@ -1458,7 +1462,7 @@ describe("addSongPreset", () => {
     expect(exportBytes.bytes).toEqual(newPreset.bytes);
     expect(exportBytes.originalFilename).toBe("new.prst");
 
-    const [afterSong] = await db<{ updated_at: string }[]>`SELECT updated_at FROM songs WHERE id = ${songId}`;
+    const afterSong = first(await db<{ updated_at: string }[]>`SELECT updated_at FROM songs WHERE id = ${songId}`, "afterSong");
     expect(new Date(afterSong.updated_at).getTime()).toBeGreaterThan(
       new Date(beforeSong[0]!.updated_at).getTime(),
     );
@@ -1507,9 +1511,9 @@ describe("addSongPreset", () => {
     );
 
     // 506-byte (still has readable name)
-    const tooShort = new Uint8Array(fixtureBytes[0]!).slice(0, PRST_BYTE_SIZE - 1);
+    const tooShort = new Uint8Array(must(fixtureBytes[0], "fixture bytes")).slice(0, PRST_BYTE_SIZE - 1);
     expect(tooShort.byteLength).toBe(506);
-    expect(readPresetName(tooShort)).toBe(PRESET_FIXTURES[0].name);
+    expect(readPresetName(tooShort)).toBe(first(PRESET_FIXTURES, "PRESET_FIXTURES").name);
     caught = undefined;
     try {
       await addSongPreset(userId, songId, [file("short.prst", [...tooShort])], spy);
@@ -1520,7 +1524,7 @@ describe("addSongPreset", () => {
 
     // 508-byte
     const tooLong = new Uint8Array(PRST_BYTE_SIZE + 1);
-    tooLong.set(fixtureBytes[0]!);
+    tooLong.set(must(fixtureBytes[0], "fixture bytes"));
     caught = undefined;
     try {
       await addSongPreset(userId, songId, [file("long.prst", [...tooLong])], spy);
@@ -1561,13 +1565,13 @@ describe("addSongPreset", () => {
     );
     await db`UPDATE song_files SET deleted_at = NOW() WHERE song_id = ${created.id} AND kind = 'preset' AND sort_order = 1`;
     await db`UPDATE users SET plan = 'free' WHERE id = ${userId}`;
-    const [{ c }] = await db<{ c: number }[]>`
+    const { c } = first(await db<{ c: number }[]>`
       SELECT COUNT(*)::int AS c FROM song_files WHERE song_id = ${created.id} AND kind = 'preset' AND deleted_at IS NULL
-    `;
+    `, "row");
     expect(c).toBe(1);
 
     const bad = new Uint8Array(PRST_BYTE_SIZE + 1);
-    bad.set(fixtureBytes[0]!);
+    bad.set(must(fixtureBytes[0], "fixture bytes"));
     let caught: unknown;
     try {
       await addSongPreset(userId, created.id, [file("long.prst", [...bad])], spy);
@@ -1675,7 +1679,7 @@ describe("addSongPreset", () => {
     expect(caught).toBeInstanceOf(SongError);
     expect((caught as SongError).status).toBe(409);
     expect((caught as SongError).message).toBe(
-      `a preset named '${PRESET_FIXTURES[0].name}' already exists in this song`,
+      `a preset named '${first(PRESET_FIXTURES, "PRESET_FIXTURES").name}' already exists in this song`,
     );
 
     expect(await snapshotSong(songId, spy)).toEqual(before);
@@ -1837,7 +1841,7 @@ describe("replaceSongPreset", () => {
     expect(replaced.storage_key).not.toBe(beforeTarget[0]!.storage_key);
 
     // songs.updated_at advanced.
-    const [afterSong] = await db<{ updated_at: string }[]>`SELECT updated_at FROM songs WHERE id = ${songId}`;
+    const afterSong = first(await db<{ updated_at: string }[]>`SELECT updated_at FROM songs WHERE id = ${songId}`, "afterSong");
     expect(new Date(afterSong.updated_at).getTime()).toBeGreaterThan(
       new Date(beforeSong[0]!.updated_at).getTime(),
     );
@@ -1908,7 +1912,7 @@ describe("replaceSongPreset", () => {
     expect((caught as SongError).status).toBe(400);
     expect((caught as SongError).message).toBe("preset file has no readable GP-5 preset name");
 
-    const tooShort = new Uint8Array(fixtureBytes[0]!).slice(0, PRST_BYTE_SIZE - 1);
+    const tooShort = new Uint8Array(must(fixtureBytes[0], "fixture bytes")).slice(0, PRST_BYTE_SIZE - 1);
     caught = undefined;
     try {
       await replaceSongPreset(userId, songId, "1", [file("s.prst", [...tooShort])], spy);
@@ -1918,7 +1922,7 @@ describe("replaceSongPreset", () => {
     expect((caught as SongError).message).toBe("preset file must be exactly 507 bytes");
 
     const tooLong = new Uint8Array(PRST_BYTE_SIZE + 1);
-    tooLong.set(fixtureBytes[0]!);
+    tooLong.set(must(fixtureBytes[0], "fixture bytes"));
     caught = undefined;
     try {
       await replaceSongPreset(userId, songId, "1", [file("l.prst", [...tooLong])], spy);
@@ -1953,7 +1957,7 @@ describe("replaceSongPreset", () => {
     expect(caught).toBeInstanceOf(SongError);
     expect((caught as SongError).status).toBe(409);
     expect((caught as SongError).message).toBe(
-      `a preset named '${PRESET_FIXTURES[0].name}' already exists in this song`,
+      `a preset named '${first(PRESET_FIXTURES, "PRESET_FIXTURES").name}' already exists in this song`,
     );
 
     expect(await snapshotSong(songId, spy)).toEqual(before);
@@ -2117,9 +2121,9 @@ describe("deleteSongPreset", () => {
       SELECT id FROM song_files
       WHERE song_id = ${created.id} AND kind = 'preset' AND deleted_at IS NULL
     `;
-    const [beforeSong] = await db<{ updated_at: string }[]>`
+    const beforeSong = first(await db<{ updated_at: string }[]>`
       SELECT updated_at FROM songs WHERE id = ${created.id}
-    `;
+    `, "beforeSong");
     // Sleep long enough that NOW() in the next transaction is strictly later,
     // even on a fast machine: Postgres NOW() resolves to microseconds.
     await new Promise((r) => setTimeout(r, 15));
@@ -2150,7 +2154,7 @@ describe("deleteSongPreset", () => {
 
     // Export sort_order=0 returns the former preset 1 bytes.
     const out0 = await getSongFile(userId, created.id, "preset", "0", spy);
-    expect(out0.bytes).toEqual(fixtureBytes[1]);
+    expect(out0.bytes).toEqual(must(fixtureBytes[1], "fixture bytes"));
     expect(out0.originalFilename).toBe("b.prst");
 
     // ir/cover rows unchanged.
@@ -2168,7 +2172,7 @@ describe("deleteSongPreset", () => {
     expect(spy.deletes.length).toBe(beforeDelCount);
 
     // songs.updated_at advanced.
-    const [afterSong] = await db<{ updated_at: string }[]>`SELECT updated_at FROM songs WHERE id = ${created.id}`;
+    const afterSong = first(await db<{ updated_at: string }[]>`SELECT updated_at FROM songs WHERE id = ${created.id}`, "afterSong");
     expect(new Date(afterSong.updated_at).getTime()).toBeGreaterThan(
       new Date(beforeSong!.updated_at).getTime(),
     );

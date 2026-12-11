@@ -1,4 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
+import { first, must } from "../testing/must";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -25,9 +26,9 @@ function imageFile(): UploadedFile {
 async function makeUser(emailPrefix = "pedal-cru"): Promise<{ userId: string }> {
   const db = getDb();
   const email = `${emailPrefix}-${crypto.randomUUID()}@example.com`;
-  const [user] = await db<{ id: string }[]>`
+  const user = first(await db<{ id: string }[]>`
     INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-  `;
+  `, "user");
   return { userId: user.id };
 }
 
@@ -76,7 +77,7 @@ describe("pedal-service", () => {
         ),
       ).rejects.toBeInstanceOf(PedalError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM pedal_catalog`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("empty string name -> PedalError(400) and no row inserted (R2)", async () => {
@@ -95,7 +96,7 @@ describe("pedal-service", () => {
         ),
       ).rejects.toThrow(PedalError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM pedal_catalog`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("whitespace-only name -> PedalError(400) and no row inserted (R2)", async () => {
@@ -114,7 +115,7 @@ describe("pedal-service", () => {
         ),
       ).rejects.toThrow(PedalError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM pedal_catalog`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("zero image files -> PedalError(400) and no row inserted (R3)", async () => {
@@ -133,7 +134,7 @@ describe("pedal-service", () => {
         ),
       ).rejects.toThrow(PedalError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM pedal_catalog`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("two image files -> PedalError(400) and no row inserted (R3)", async () => {
@@ -152,7 +153,7 @@ describe("pedal-service", () => {
         ),
       ).rejects.toThrow(PedalError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM pedal_catalog`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("valid input returns PedalDto with name + createdBy and bytes round-trip via storage (R1, R4)", async () => {
@@ -177,9 +178,9 @@ describe("pedal-service", () => {
       expect(typeof result.updatedAt).toBe("string");
       expect(result.parameters).toEqual([]);
 
-      const [row] = await db<{ reference_image_key: string; name: string; created_by: string }[]>`
+      const row = first(await db<{ reference_image_key: string; name: string; created_by: string }[]>`
         SELECT reference_image_key, name, created_by FROM pedal_catalog WHERE id = ${result.id}
-      `;
+      `, "row");
       expect(row.name).toBe("Big Muff");
       expect(row.created_by).toBe(userId);
 
@@ -222,14 +223,14 @@ describe("pedal-service", () => {
           if (expectStatus !== undefined) {
             const err = await result.catch((e: unknown) => e);
             expect(err).toBeInstanceOf(PedalError);
-            expect((err as PedalError).status).toBe(expectStatus);
-            expect((err as PedalError).message).toBe(expectError);
+            expect<number>((err as PedalError).status).toBe(expectStatus);
+            expect((err as PedalError).message).toBe(must(expectError, "expectError"));
             const afterCount = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM pedal_catalog`;
             expect(afterCount[0]!.c).toBe(beforeCount[0]!.c);
             expect(await readdir(dir)).toEqual(beforeFiles);
           } else {
             const dto = await result;
-            expect(dto.brand).toBe(brand === "  Boss  " ? "Boss" : brand);
+            expect<string | null | undefined>(dto.brand).toBe(brand === "  Boss  " ? "Boss" : brand);
             expect(dto.brand.length).toBeLessThanOrEqual(255);
           }
         });
@@ -273,8 +274,8 @@ describe("pedal-service", () => {
           if (expectStatus !== undefined) {
             const err = await result.catch((e: unknown) => e);
             expect(err).toBeInstanceOf(PedalError);
-            expect((err as PedalError).status).toBe(expectStatus);
-            expect((err as PedalError).message).toBe(expectError);
+            expect<number>((err as PedalError).status).toBe(expectStatus);
+            expect((err as PedalError).message).toBe(must(expectError, "expectError"));
             const afterCount = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM pedal_catalog`;
             expect(afterCount[0]!.c).toBe(beforeCount[0]!.c);
             expect(await readdir(dir)).toEqual(beforeFiles);
@@ -291,9 +292,9 @@ describe("pedal-service", () => {
     const store = async (
       result: Awaited<ReturnType<typeof createPedal>>,
     ): Promise<unknown> => {
-      const [row] = await getDb()<{ parameters: unknown }[]>`
+      const row = first(await getDb()<{ parameters: unknown }[]>`
         SELECT parameters FROM pedal_catalog WHERE id = ${result.id}
-      `;
+      `, "row");
       if (typeof row.parameters === "string") return JSON.parse(row.parameters);
       return row.parameters;
     };
@@ -406,16 +407,16 @@ describe("pedal-service", () => {
       }
 
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM pedal_catalog`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
       const afterFiles = await readdir(dir);
       expect(afterFiles).toEqual(beforeFiles);
     });
 
     test("R3-c: a legacy pedal row (parameters = '[]') returns parameters:[] from listPedals", async () => {
       const db = getDb();
-      const [legacy] = await db<{ id: string }[]>`
+      const legacy = first(await db<{ id: string }[]>`
         INSERT INTO pedal_catalog (name, brand) VALUES (${`legacy-${crypto.randomUUID()}`}, 'Test Brand') RETURNING id
-      `;
+      `, "legacy");
 
       const listed = await listPedals();
       const found = listed.find((p) => p.id === legacy.id);
@@ -509,10 +510,10 @@ describe("pedal-service", () => {
       const db = getDb();
       const key = `pedals/${crypto.randomUUID()}`;
       await storage.put(key, new Uint8Array([7, 8]));
-      const [legacy] = await db<{ id: string }[]>`
+      const legacy = first(await db<{ id: string }[]>`
         INSERT INTO pedal_catalog (name, brand, reference_image_key)
         VALUES (${`legacy-img-${crypto.randomUUID()}`}, 'Test Brand', ${key}) RETURNING id
-      `;
+      `, "legacy");
 
       const served = await getPedalImage(legacy.id, storage);
       expect(served.mimeType).toBe("application/octet-stream");
@@ -526,9 +527,9 @@ describe("pedal-service", () => {
       const deleted = await createPedal(userId, { name: "Gone", brand: "Gone Brand", image: [imageFile()] }, storage);
       await db`UPDATE pedal_catalog SET deleted_at = NOW() WHERE id = ${deleted.id}`;
 
-      const [noImage] = await db<{ id: string }[]>`
+      const noImage = first(await db<{ id: string }[]>`
         INSERT INTO pedal_catalog (name, brand) VALUES (${`no-img-${crypto.randomUUID()}`}, 'Test Brand') RETURNING id
-      `;
+      `, "noImage");
       const listedNoImage = (await listPedals()).find((p) => p.id === noImage.id);
       expect(listedNoImage!.hasImage).toBe(false);
 
@@ -578,10 +579,10 @@ describe("pedal-service", () => {
 
     test("listPedals returns a backfilled legacy row with brand Valeton, description null, extras {}, isEditable true (R6-c)", async () => {
       const db = getDb();
-      const [legacy] = await db<{ id: string }[]>`
+      const legacy = first(await db<{ id: string }[]>`
         INSERT INTO pedal_catalog (name, brand, reference_image_key)
         VALUES (${`legacy-r6-${crypto.randomUUID()}`}, 'Valeton', NULL) RETURNING id
-      `;
+      `, "legacy");
       const found = (await listPedals()).find((p) => p.id === legacy!.id);
       expect(found).toBeDefined();
       expect(found!.brand).toBe("Valeton");
@@ -617,14 +618,14 @@ describe("pedal-service", () => {
       opts: { softDeleteSong?: boolean; softDeleteConfig?: boolean } = {},
     ): Promise<void> {
       const db = getDb();
-      const [song] = await db<{ id: string }[]>`
+      const song = first(await db<{ id: string }[]>`
         INSERT INTO songs (user_id, name) VALUES (${userId}, 'CanEdit Song') RETURNING id
-      `;
+      `, "song");
       if (opts.softDeleteSong) await db`UPDATE songs SET deleted_at = NOW() WHERE id = ${song!.id}`;
-      const [config] = await db<{ id: string }[]>`
+      const config = first(await db<{ id: string }[]>`
         INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label)
         VALUES (${song!.id}, ${userId}, ${pedalId}, 'cfg') RETURNING id
-      `;
+      `, "config");
       if (opts.softDeleteConfig) await db`UPDATE song_pedal_configs SET deleted_at = NOW() WHERE id = ${config!.id}`;
     }
 
@@ -640,10 +641,10 @@ describe("pedal-service", () => {
       const { userId } = await makeUser(`r7-${Math.random()}`);
       const db = getDb();
       const name = `r7-pedal-${crypto.randomUUID()}`;
-      const [pedal] = await db<{ id: string }[]>`
+      const pedal = first(await db<{ id: string }[]>`
         INSERT INTO pedal_catalog (name, brand, reference_image_key)
         VALUES (${name}, 'Test Brand', NULL) RETURNING id
-      `;
+      `, "pedal");
       if (lockEditable) {
         await db`UPDATE pedal_catalog SET is_editable = false WHERE id = ${pedal!.id}`;
       }

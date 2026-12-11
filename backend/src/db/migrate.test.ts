@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { first, must } from "../testing/must";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,12 +8,12 @@ import { migrate } from "./migrate";
 
 async function insertSong(db: ReturnType<typeof getDb>): Promise<{ id: string }> {
   const email = `test-${crypto.randomUUID()}@example.com`;
-  const [user] = await db<{ id: string }[]>`
+  const user = first(await db<{ id: string }[]>`
     INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-  `;
-  const [song] = await db<{ id: string }[]>`
+  `, "user");
+  const song = first(await db<{ id: string }[]>`
     INSERT INTO songs (user_id, name) VALUES (${user.id}, 'Test Song') RETURNING id
-  `;
+  `, "song");
   return song;
 }
 
@@ -87,10 +88,10 @@ describe("migrate", () => {
 
   test("song_files has a NOT NULL sort_order column defaulting to 0 (R9)", async () => {
     const db = getDb();
-    const [col] = await db<{ column_default: string; is_nullable: string }[]>`
+    const col = first(await db<{ column_default: string; is_nullable: string }[]>`
       SELECT column_default, is_nullable FROM information_schema.columns
       WHERE table_name = 'song_files' AND column_name = 'sort_order'
-    `;
+    `, "col");
     expect(col.is_nullable).toBe("NO");
     expect(col.column_default).toContain("0");
   });
@@ -106,7 +107,7 @@ describe("migrate", () => {
 
   test("song_files.pedal_preset_name is a nullable VARCHAR(255) with no default (multiple_presets_per_song R2)", async () => {
     const db = getDb();
-    const [col] = await db<
+    const col = first(await db<
       {
         data_type: string;
         character_maximum_length: number;
@@ -117,7 +118,7 @@ describe("migrate", () => {
       SELECT data_type, character_maximum_length, is_nullable, column_default
       FROM information_schema.columns
       WHERE table_name = 'song_files' AND column_name = 'pedal_preset_name'
-    `;
+    `, "col");
     expect(col.data_type).toBe("character varying");
     expect(col.character_maximum_length).toBe(255);
     expect(col.is_nullable).toBe("YES");
@@ -133,10 +134,10 @@ describe("migrate", () => {
     await db.unsafe(sql);
     await db.unsafe(sql);
 
-    const [idx] = await db<{ indexname: string }[]>`
+    const idx = first(await db<{ indexname: string }[]>`
       SELECT indexname FROM pg_indexes
       WHERE tablename = 'song_files' AND indexname = 'idx_song_files_preset_sort_order'
-    `;
+    `, "idx");
     expect(idx.indexname).toBe("idx_song_files_preset_sort_order");
     const old = await db<{ indexname: string }[]>`
       SELECT indexname FROM pg_indexes
@@ -203,10 +204,10 @@ describe("migrate", () => {
       ),
     ).rejects.toThrow();
 
-    const [ir] = await db<{ id: string }[]>`
+    const ir = first(await db<{ id: string }[]>`
       INSERT INTO song_files (song_id, kind, storage_key, original_filename, mime_type, byte_size)
       VALUES (${song.id}, 'ir', 'k2', 'b.wav', 'audio/wav', 10) RETURNING id
-    `;
+    `, "ir");
     await expect(
       Promise.resolve(db`UPDATE song_files SET pedal_preset_name = 'Nope' WHERE id = ${ir.id}`),
     ).rejects.toThrow();
@@ -215,16 +216,16 @@ describe("migrate", () => {
   test("soft-deleting a preset row allows inserting its replacement (R8)", async () => {
     const db = getDb();
     const email = `test-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
-    const [song] = await db<{ id: string }[]>`
+    `, "user");
+    const song = first(await db<{ id: string }[]>`
       INSERT INTO songs (user_id, name) VALUES (${user.id}, 'Test Song') RETURNING id
-    `;
-    const [oldPreset] = await db<{ id: string }[]>`
+    `, "song");
+    const oldPreset = first(await db<{ id: string }[]>`
       INSERT INTO song_files (song_id, kind, storage_key, original_filename, mime_type, byte_size)
       VALUES (${song.id}, 'preset', 'k1', 'a.syx', 'application/octet-stream', 10) RETURNING id
-    `;
+    `, "oldPreset");
 
     await db`UPDATE song_files SET deleted_at = NOW() WHERE id = ${oldPreset.id}`;
 
@@ -244,12 +245,12 @@ describe("migrate", () => {
   test("multiple ir/nam song_files rows with independent sort_order are allowed (R12, R13)", async () => {
     const db = getDb();
     const email = `test-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
-    const [song] = await db<{ id: string }[]>`
+    `, "user");
+    const song = first(await db<{ id: string }[]>`
       INSERT INTO songs (user_id, name) VALUES (${user.id}, 'Test Song') RETURNING id
-    `;
+    `, "song");
     await db`
       INSERT INTO song_files (song_id, kind, storage_key, original_filename, mime_type, byte_size, sort_order)
       VALUES (${song.id}, 'ir', 'k1', 'a.wav', 'audio/wav', 10, 0)
@@ -266,19 +267,19 @@ describe("migrate", () => {
     `;
     expect(rows.map((r) => r.storage_key)).toEqual(["k1", "k2"]);
 
-    const [idx] = await db<{ indexname: string }[]>`
+    const idx = first(await db<{ indexname: string }[]>`
       SELECT indexname FROM pg_indexes
       WHERE tablename = 'song_files' AND indexname = 'idx_song_files_song_id_kind_sort_order'
-    `;
+    `, "idx");
     expect(idx.indexname).toBe("idx_song_files_song_id_kind_sort_order");
   });
 
   test("users.plan rejects a non-tier value and accepts free/basic/premium (plan_tiers R1)", async () => {
     const db = getDb();
     const email = `tier-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     await expect(
       Promise.resolve(db`UPDATE users SET plan = 'gold' WHERE id = ${user!.id}`),
     ).rejects.toThrow();
@@ -290,7 +291,7 @@ describe("migrate", () => {
     ).rejects.toThrow();
     for (const plan of ["free", "basic", "premium"]) {
       await db`UPDATE users SET plan = ${plan} WHERE id = ${user!.id}`;
-      const [row] = await db<{ plan: string }[]>`SELECT plan FROM users WHERE id = ${user!.id}`;
+      const row = first(await db<{ plan: string }[]>`SELECT plan FROM users WHERE id = ${user!.id}`, "row");
       expect(row!.plan).toBe(plan);
     }
   });
@@ -300,26 +301,26 @@ describe("migrate", () => {
     const sql = await readFile(path.join(import.meta.dir, "migrations", "0005_plan_tiers.sql"), "utf8");
     const ids: Record<string, string> = {};
     for (const plan of ["free", "basic", "premium"]) {
-      const [u] = await db<{ id: string }[]>`
+      const u = first(await db<{ id: string }[]>`
         INSERT INTO users (email, password_hash, plan)
         VALUES (${`tier-${crypto.randomUUID()}@example.com`}, 'x', ${plan}) RETURNING id
-      `;
+      `, "u");
       ids[plan] = u!.id;
     }
-    const [legacy] = await db<{ id: string }[]>`
+    const legacy = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash)
       VALUES (${`tier-${crypto.randomUUID()}@example.com`}, 'x') RETURNING id
-    `;
+    `, "legacy");
 
     await db`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_plan_tier`;
     try {
       await db`UPDATE users SET plan = 'paid' WHERE id = ${legacy!.id}`;
       const countRows = async () => {
-        const [r] = await db<{ users: number; songs: number; files: number }[]>`
+        const r = first(await db<{ users: number; songs: number; files: number }[]>`
           SELECT (SELECT COUNT(*)::int FROM users) AS users,
                  (SELECT COUNT(*)::int FROM songs) AS songs,
                  (SELECT COUNT(*)::int FROM song_files) AS files
-        `;
+        `, "r");
         return r!;
       };
       const before = await countRows();
@@ -331,15 +332,15 @@ describe("migrate", () => {
       await db.unsafe(sql);
     }
 
-    const [legacyRow] = await db<{ plan: string }[]>`SELECT plan FROM users WHERE id = ${legacy!.id}`;
+    const legacyRow = first(await db<{ plan: string }[]>`SELECT plan FROM users WHERE id = ${legacy!.id}`, "legacyRow");
     expect(legacyRow!.plan).toBe("premium");
     for (const [plan, id] of Object.entries(ids)) {
-      const [row] = await db<{ plan: string }[]>`SELECT plan FROM users WHERE id = ${id}`;
+      const row = first(await db<{ plan: string }[]>`SELECT plan FROM users WHERE id = ${id}`, "row");
       expect(row!.plan).toBe(plan);
     }
-    const [constraint] = await db<{ conname: string }[]>`
+    const constraint = first(await db<{ conname: string }[]>`
       SELECT conname FROM pg_constraint WHERE conname = 'users_plan_tier'
-    `;
+    `, "constraint");
     expect(constraint!.conname).toBe("users_plan_tier");
   });
 
@@ -352,19 +353,19 @@ describe("migrate", () => {
 
   test("a user inserted without role gets role 'user' (plan_management_admin R1)", async () => {
     const db = getDb();
-    const [user] = await db<{ role: string }[]>`
+    const user = first(await db<{ role: string }[]>`
       INSERT INTO users (email, password_hash)
       VALUES (${`role-${crypto.randomUUID()}@example.com`}, 'x') RETURNING role
-    `;
+    `, "user");
     expect(user!.role).toBe("user");
   });
 
   test("users.role rejects a non-role value and accepts user/admin (plan_management_admin R2)", async () => {
     const db = getDb();
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash)
       VALUES (${`role-${crypto.randomUUID()}@example.com`}, 'x') RETURNING id
-    `;
+    `, "user");
     await expect(
       Promise.resolve(db`UPDATE users SET role = 'owner' WHERE id = ${user!.id}`),
     ).rejects.toThrow();
@@ -376,7 +377,7 @@ describe("migrate", () => {
     ).rejects.toThrow();
     for (const role of ["admin", "user"]) {
       await db`UPDATE users SET role = ${role} WHERE id = ${user!.id}`;
-      const [row] = await db<{ role: string }[]>`SELECT role FROM users WHERE id = ${user!.id}`;
+      const row = first(await db<{ role: string }[]>`SELECT role FROM users WHERE id = ${user!.id}`, "row");
       expect(row!.role).toBe(role);
     }
   });
@@ -405,9 +406,9 @@ describe("migrate", () => {
     );
     await db.unsafe(sql);
     await db.unsafe(sql);
-    const [constraint] = await db<{ conname: string }[]>`
+    const constraint = first(await db<{ conname: string }[]>`
       SELECT conname FROM pg_constraint WHERE conname = 'users_role_valid'
-    `;
+    `, "constraint");
     expect(constraint!.conname).toBe("users_role_valid");
   });
 
@@ -420,23 +421,23 @@ describe("migrate", () => {
     const rollbackSentinel = new Error("rollback");
     await expect(
       db.begin(async (tx) => {
-        const [a] = await tx<{ id: string }[]>`
+        const a = first(await tx<{ id: string }[]>`
           INSERT INTO users (email, password_hash, updated_at)
           VALUES (${mixed}, 'x', '2000-01-01T00:00:00Z') RETURNING id
-        `;
-        const [b] = await tx<{ id: string }[]>`
+        `, "a");
+        const b = first(await tx<{ id: string }[]>`
           INSERT INTO users (email, password_hash, updated_at)
           VALUES (${clean}, 'x', '2000-01-01T00:00:00Z') RETURNING id
-        `;
+        `, "b");
 
         await tx.unsafe(sql);
 
-        const [rowA] = await tx<{ email: string; updated_at: Date }[]>`
+        const rowA = first(await tx<{ email: string; updated_at: Date }[]>`
           SELECT email, updated_at FROM users WHERE id = ${a!.id}
-        `;
-        const [rowB] = await tx<{ email: string; updated_at: Date }[]>`
+        `, "rowA");
+        const rowB = first(await tx<{ email: string; updated_at: Date }[]>`
           SELECT email, updated_at FROM users WHERE id = ${b!.id}
-        `;
+        `, "rowB");
         expect(rowA!.email).toBe(`mixed-${id}@example.com`);
         expect(rowA!.updated_at.getTime()).toBeGreaterThan(Date.parse("2000-01-01T00:00:00Z"));
         expect(rowB!.email).toBe(clean);
@@ -455,16 +456,16 @@ describe("migrate", () => {
     await expect(
       db.begin(async (tx) => {
         await tx`DROP INDEX users_email_lower_key`;
-        const [live] = await tx<{ id: string }[]>`
+        const live = first(await tx<{ id: string }[]>`
           INSERT INTO users (email, password_hash) VALUES (${inserted[0]!}, 'x') RETURNING id
-        `;
-        const [deleted] = await tx<{ id: string }[]>`
+        `, "live");
+        const deleted = first(await tx<{ id: string }[]>`
           INSERT INTO users (email, password_hash, deleted_at)
           VALUES (${inserted[1]!}, 'x', NOW()) RETURNING id
-        `;
-        const [keep] = await tx<{ id: string }[]>`
+        `, "deleted");
+        const keep = first(await tx<{ id: string }[]>`
           INSERT INTO users (email, password_hash) VALUES (${inserted[2]!}, 'x') RETURNING id
-        `;
+        `, "keep");
 
         let caught: unknown;
         try {
@@ -495,21 +496,21 @@ describe("migrate", () => {
     const db = getDb();
     for (const softDeleted of [false, true]) {
       const id = crypto.randomUUID();
-      const [first] = await db<{ id: string }[]>`
+      const firstUser = first(await db<{ id: string }[]>`
         INSERT INTO users (email, password_hash) VALUES (${`x-${id}@example.com`}, 'x') RETURNING id
-      `;
-      if (softDeleted) await db`UPDATE users SET deleted_at = NOW() WHERE id = ${first!.id}`;
+      `, "first user");
+      if (softDeleted) await db`UPDATE users SET deleted_at = NOW() WHERE id = ${firstUser.id}`;
 
       const insertErr = await captureError(
         db`INSERT INTO users (email, password_hash) VALUES (${`X-${id}@example.com`}, 'x')`,
       );
       expect(sqlState(insertErr)).toBe("23505");
 
-      const [other] = await db<{ id: string }[]>`
+      const other = first(await db<{ id: string }[]>`
         INSERT INTO users (email, password_hash) VALUES (${`other-${id}@example.com`}, 'x') RETURNING id
-      `;
+      `, "other");
       const updateErr = await captureError(
-        db`UPDATE users SET email = ${`X-${id}@Example.com`} WHERE id = ${other!.id}`,
+        db`UPDATE users SET email = ${`X-${id}@Example.com`} WHERE id = ${other.id}`,
       );
       expect(sqlState(updateErr)).toBe("23505");
     }
@@ -546,20 +547,20 @@ describe("migrate", () => {
 
   test("pedal_catalog.parameters is NOT NULL jsonb defaulting to '[]' (typed_parameter_definitions R4)", async () => {
     const db = getDb();
-    const [col] = await db<
+    const col = first(await db<
       { data_type: string; is_nullable: string; column_default: string | null }[]
     >`
       SELECT data_type, is_nullable, column_default FROM information_schema.columns
       WHERE table_name = 'pedal_catalog' AND column_name = 'parameters'
-    `;
+    `, "col");
     expect(col.data_type).toBe("jsonb");
     expect(col.is_nullable).toBe("NO");
     expect(col.column_default).toBe("'[]'::jsonb");
 
-    const [inserted] = await db<{ parameters: unknown }[]>`
+    const inserted = first(await db<{ parameters: unknown }[]>`
       INSERT INTO pedal_catalog (name, brand) VALUES (${`default-params-${crypto.randomUUID()}`}, 'Test Brand')
       RETURNING parameters
-    `;
+    `, "inserted");
     expect(inserted.parameters).toEqual([]);
   });
 
@@ -572,10 +573,10 @@ describe("migrate", () => {
     await db.unsafe(sql);
     await db.unsafe(sql);
 
-    const [col] = await db<{ column_default: string | null }[]>`
+    const col = first(await db<{ column_default: string | null }[]>`
       SELECT column_default FROM information_schema.columns
       WHERE table_name = 'pedal_catalog' AND column_name = 'parameters'
-    `;
+    `, "col");
     expect(col.column_default).toBe("'[]'::jsonb");
   });
 
@@ -587,10 +588,10 @@ describe("migrate", () => {
     );
     await db.unsafe(sql);
 
-    const [col] = await db<{ data_type: string; is_nullable: string; column_default: string | null }[]>`
+    const col = first(await db<{ data_type: string; is_nullable: string; column_default: string | null }[]>`
       SELECT data_type, is_nullable, column_default FROM information_schema.columns
       WHERE table_name = 'pedal_catalog' AND column_name = 'reference_image_mime_type'
-    `;
+    `, "col");
     expect(col).toEqual({ data_type: "text", is_nullable: "YES", column_default: null });
   });
 
@@ -642,12 +643,12 @@ describe("migrate", () => {
     });
 
     const name = `r1-default-${crypto.randomUUID()}`;
-    const [raw] = await db<
+    const raw = first(await db<
       { name: string; description: unknown; extras: unknown; is_editable: boolean }[]
     >`
       INSERT INTO pedal_catalog (name, brand) VALUES (${name}, 'X')
       RETURNING name, description, extras, is_editable
-    `;
+    `, "raw");
     expect(raw.name).toBe(name);
     expect(raw.description).toBeNull();
     expect(raw.extras).toEqual({});
@@ -685,35 +686,35 @@ describe("migrate", () => {
     await db`ALTER TABLE pedal_catalog ALTER COLUMN extras DROP DEFAULT`;
 
     try {
-      const [live] = await db<{ id: string }[]>`
+      const live = first(await db<{ id: string }[]>`
         INSERT INTO pedal_catalog (name, brand, description, extras, is_editable)
         VALUES (${liveName}, NULL, 'legacy', '{}'::jsonb, true)
         RETURNING id
-      `;
-      const [deleted] = await db<{ id: string }[]>`
+      `, "live");
+      const deleted = first(await db<{ id: string }[]>`
         INSERT INTO pedal_catalog (name, brand, description, extras, is_editable, deleted_at)
         VALUES (${deletedName}, NULL, NULL, '{}'::jsonb, true, NOW())
         RETURNING id
-      `;
-      const [boss] = await db<{ id: string }[]>`
+      `, "deleted");
+      const boss = first(await db<{ id: string }[]>`
         INSERT INTO pedal_catalog (name, brand, description, extras, is_editable)
         VALUES (${bossName}, 'Boss', NULL, '{}'::jsonb, true)
         RETURNING id
-      `;
+      `, "boss");
 
       await db.unsafe(sql);
 
-      const [liveRow] = await db<
+      const liveRow = first(await db<
         { brand: string; description: unknown; extras: unknown; is_editable: boolean }[]
-      >`SELECT brand, description, extras, is_editable FROM pedal_catalog WHERE id = ${live!.id}`;
+      >`SELECT brand, description, extras, is_editable FROM pedal_catalog WHERE id = ${live!.id}`, "liveRow");
       expect(liveRow!.brand).toBe("Valeton");
       expect(liveRow!.description).toBe("legacy");
       expect(liveRow!.extras).toEqual({});
       expect(liveRow!.is_editable).toBe(true);
 
-      const [deletedRow] = await db<
+      const deletedRow = first(await db<
         { brand: string; description: unknown; extras: unknown; is_editable: boolean }[]
-      >`SELECT brand, description, extras, is_editable FROM pedal_catalog WHERE id = ${deleted!.id}`;
+      >`SELECT brand, description, extras, is_editable FROM pedal_catalog WHERE id = ${deleted!.id}`, "deletedRow");
       expect(deletedRow!.brand).toBe("Valeton");
       expect(deletedRow!.description).toBeNull();
       expect(deletedRow!.extras).toEqual({});
@@ -721,9 +722,9 @@ describe("migrate", () => {
 
       await db.unsafe(sql);
 
-      const [bossRow] = await db<{ brand: string }[]>`
+      const bossRow = first(await db<{ brand: string }[]>`
         SELECT brand FROM pedal_catalog WHERE id = ${boss!.id}
-      `;
+      `, "bossRow");
       expect(bossRow!.brand).toBe("Boss");
     } finally {
       await db.unsafe(sql);
@@ -737,48 +738,48 @@ describe("migrate", () => {
       "utf8",
     );
     const song = await insertSong(db);
-    const [owner] = await db<{ user_id: string }[]>`SELECT user_id FROM songs WHERE id = ${song.id}`;
-    const [pedal] = await db<{ id: string }[]>`
+    const owner = first(await db<{ user_id: string }[]>`SELECT user_id FROM songs WHERE id = ${song.id}`, "owner");
+    const pedal = first(await db<{ id: string }[]>`
       INSERT INTO pedal_catalog (name, brand) VALUES (${`cfg-${crypto.randomUUID()}`}, 'Test Brand')
       RETURNING id
-    `;
+    `, "pedal");
 
     await db`ALTER TABLE song_pedal_configs DROP CONSTRAINT IF EXISTS song_pedal_configs_config_is_object`;
     try {
       const liveText = JSON.stringify({ gain: 3, mode: "A" });
       const deletedText = JSON.stringify({ boost: true });
-      const [live] = await db<{ id: string }[]>`
+      const live = first(await db<{ id: string }[]>`
         INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config, updated_at)
         VALUES (${song.id}, ${owner!.user_id}, ${pedal!.id}, 'Legacy', to_jsonb(${liveText}::text), '2020-01-01T00:00:00Z')
         RETURNING id
-      `;
-      const [deleted] = await db<{ id: string }[]>`
+      `, "live");
+      const deleted = first(await db<{ id: string }[]>`
         INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config, updated_at, deleted_at)
         VALUES (${song.id}, ${owner!.user_id}, ${pedal!.id}, 'Gone', to_jsonb(${deletedText}::text), '2020-01-01T00:00:00Z', NOW())
         RETURNING id
-      `;
+      `, "deleted");
 
       await db.unsafe(sql);
       await db.unsafe(sql);
 
-      const [liveRow] = await db<{ type: string; config: unknown; updated_at: Date }[]>`
+      const liveRow = first(await db<{ type: string; config: unknown; updated_at: Date }[]>`
         SELECT jsonb_typeof(config) AS type, config, updated_at
         FROM song_pedal_configs WHERE id = ${live!.id}
-      `;
+      `, "liveRow");
       expect(liveRow!.type).toBe("object");
       expect(liveRow!.config).toEqual({ gain: 3, mode: "A" });
       expect(liveRow!.updated_at.getTime()).toBe(Date.parse("2020-01-01T00:00:00Z"));
 
-      const [deletedRow] = await db<{ type: string; config: unknown }[]>`
+      const deletedRow = first(await db<{ type: string; config: unknown }[]>`
         SELECT jsonb_typeof(config) AS type, config
         FROM song_pedal_configs WHERE id = ${deleted!.id}
-      `;
+      `, "deletedRow");
       expect(deletedRow!.type).toBe("object");
       expect(deletedRow!.config).toEqual({ boost: true });
 
-      const [constraint] = await db<{ conname: string }[]>`
+      const constraint = first(await db<{ conname: string }[]>`
         SELECT conname FROM pg_constraint WHERE conname = 'song_pedal_configs_config_is_object'
-      `;
+      `, "constraint");
       expect(constraint!.conname).toBe("song_pedal_configs_config_is_object");
 
       const rejected = await captureError(
