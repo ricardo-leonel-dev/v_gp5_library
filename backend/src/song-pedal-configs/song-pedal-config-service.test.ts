@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { first, must } from "../testing/must";
 import { getDb } from "../db/client";
 import {
   createSongPedalConfig,
@@ -12,25 +13,25 @@ import {
 async function makeUser(emailPrefix = "song-pedal"): Promise<{ userId: string }> {
   const db = getDb();
   const email = `${emailPrefix}-${crypto.randomUUID()}@example.com`;
-  const [user] = await db<{ id: string }[]>`
+  const user = first(await db<{ id: string }[]>`
     INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-  `;
+  `, "user");
   return { userId: user.id };
 }
 
 async function seedSong(userId: string, name = "Test"): Promise<{ songId: string }> {
   const db = getDb();
-  const [song] = await db<{ id: string }[]>`
+  const song = first(await db<{ id: string }[]>`
     INSERT INTO songs (user_id, name) VALUES (${userId}, ${name}) RETURNING id
-  `;
+  `, "song");
   return { songId: song.id };
 }
 
 async function seedPedal(name = "Test Pedal"): Promise<{ pedalId: string }> {
   const db = getDb();
-  const [pedal] = await db<{ id: string }[]>`
+  const pedal = first(await db<{ id: string }[]>`
     INSERT INTO pedal_catalog (name, brand, reference_image_key) VALUES (${name}, 'Test Brand', NULL) RETURNING id
-  `;
+  `, "pedal");
   return { pedalId: pedal.id };
 }
 
@@ -52,11 +53,11 @@ async function directInsertConfig(
   config: Record<string, unknown> = {},
 ): Promise<{ configId: string }> {
   const db = getDb();
-  const [row] = await db<{ id: string }[]>`
+  const row = first(await db<{ id: string }[]>`
     INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config)
     VALUES (${songId}, ${userId}, ${pedalCatalogId}, ${label}, ${JSON.stringify(config)}::text::jsonb)
     RETURNING id
-  `;
+  `, "row");
   return { configId: row.id };
 }
 
@@ -67,9 +68,9 @@ async function readConfig(configId: string): Promise<{
   updatedAt: string;
 }> {
   const db = getDb();
-  const [row] = await db<{ config: unknown; updated_at: unknown }[]>`
+  const row = first(await db<{ config: unknown; updated_at: unknown }[]>`
     SELECT config, updated_at FROM song_pedal_configs WHERE id = ${configId}
-  `;
+  `, "row");
   return {
     config:
       typeof row.config === "string"
@@ -81,11 +82,11 @@ async function readConfig(configId: string): Promise<{
 
 async function seedTypedPedal(parameters: unknown): Promise<{ pedalId: string }> {
   const db = getDb();
-  const [pedal] = await db<{ id: string }[]>`
+  const pedal = first(await db<{ id: string }[]>`
     INSERT INTO pedal_catalog (name, brand, reference_image_key, parameters)
     VALUES (${`Typed-${crypto.randomUUID()}`}, 'Test Brand', NULL, ${JSON.stringify(parameters)}::jsonb)
     RETURNING id
-  `;
+  `, "pedal");
   return { pedalId: pedal.id };
 }
 
@@ -109,7 +110,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toThrow(/label is required/);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("empty string label -> SongPedalConfigError(400), no row inserted (R4)", async () => {
@@ -126,7 +127,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("missing pedalCatalogId -> SongPedalConfigError(400), no row inserted (R5)", async () => {
@@ -139,7 +140,7 @@ describe("song-pedal-config-service", () => {
         createSongPedalConfig(userId, songId, { label: "x" }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("syntactically invalid pedalCatalogId -> SongPedalConfigError(400), no row inserted (R5)", async () => {
@@ -155,7 +156,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("nonexistent pedalCatalogId -> SongPedalConfigError(400), no row inserted (R5)", async () => {
@@ -171,7 +172,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("soft-deleted pedalCatalogId -> SongPedalConfigError(400), no row inserted (R5)", async () => {
@@ -189,7 +190,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("valid config object is stored as given (R6)", async () => {
@@ -206,9 +207,9 @@ describe("song-pedal-config-service", () => {
       expect(result.config).toEqual({ gain: 7, tone: "bright", switches: { top: "on" } });
 
       const db = getDb();
-      const [row] = await db<{ config: unknown }[]>`
+      const row = first(await db<{ config: unknown }[]>`
         SELECT config FROM song_pedal_configs WHERE id = ${result.id}
-      `;
+      `, "row");
       expect(row.config).toEqual({
         gain: 7,
         tone: "bright",
@@ -233,7 +234,7 @@ describe("song-pedal-config-service", () => {
         ).rejects.toBeInstanceOf(SongPedalConfigError);
       }
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("omitted config defaults to {} (R8)", async () => {
@@ -248,9 +249,9 @@ describe("song-pedal-config-service", () => {
 
       expect(result.config).toEqual({});
       const db = getDb();
-      const [row] = await db<{ config: unknown }[]>`
+      const row = first(await db<{ config: unknown }[]>`
         SELECT config FROM song_pedal_configs WHERE id = ${result.id}
-      `;
+      `, "row");
       expect(row.config).toEqual({});
     });
 
@@ -274,9 +275,9 @@ describe("song-pedal-config-service", () => {
       expect(typeof result.updatedAt).toBe("string");
 
       const db = getDb();
-      const [row] = await db<{ user_id: string; label: string; pedal_catalog_id: string }[]>`
+      const row = first(await db<{ user_id: string; label: string; pedal_catalog_id: string }[]>`
         SELECT user_id, label, pedal_catalog_id FROM song_pedal_configs WHERE id = ${result.id}
-      `;
+      `, "row");
       expect(row.user_id).toBe(userId);
       expect(row.label).toBe("My Crunch");
       expect(row.pedal_catalog_id).toBe(pedalId);
@@ -295,7 +296,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("soft-deleted song -> SongPedalConfigError(404), no row inserted (R3)", async () => {
@@ -313,7 +314,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("foreign-owned song -> SongPedalConfigError(404), no row inserted (R3)", async () => {
@@ -331,7 +332,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("invalid songId UUID -> SongPedalConfigError(404), no row inserted (R2)", async () => {
@@ -347,7 +348,7 @@ describe("song-pedal-config-service", () => {
         }),
       ).rejects.toBeInstanceOf(SongPedalConfigError);
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
   });
 
@@ -382,7 +383,7 @@ describe("song-pedal-config-service", () => {
       expect(ids).toContain(aConfig.id);
       expect(ids).not.toContain(softDeletedConfigId);
       expect(listed).toHaveLength(1);
-      expect(listed[0].label).toBe("A config");
+      expect(first(listed, "listed").label).toBe("A config");
     });
 
     test("rejects 404 for a song not owned by the caller (R11)", async () => {
@@ -415,9 +416,9 @@ describe("song-pedal-config-service", () => {
       await deleteSongPedalConfig(userId, songId, created.id);
 
       const db = getDb();
-      const [row] = await db<{ deleted_at: string | null }[]>`
+      const row = first(await db<{ deleted_at: string | null }[]>`
         SELECT deleted_at FROM song_pedal_configs WHERE id = ${created.id}
-      `;
+      `, "row");
       expect(row.deleted_at).not.toBeNull();
 
       const listed = await listSongPedalConfigs(userId, songId);
@@ -458,9 +459,9 @@ describe("song-pedal-config-service", () => {
       );
 
       const db = getDb();
-      const [row] = await db<{ deleted_at: string | null }[]>`
+      const row = first(await db<{ deleted_at: string | null }[]>`
         SELECT deleted_at FROM song_pedal_configs WHERE id = ${configId}
-      `;
+      `, "row");
       expect(row.deleted_at).toBeNull();
     });
 
@@ -477,9 +478,9 @@ describe("song-pedal-config-service", () => {
       );
 
       const db = getDb();
-      const [row] = await db<{ deleted_at: string | null }[]>`
+      const row = first(await db<{ deleted_at: string | null }[]>`
         SELECT deleted_at FROM song_pedal_configs WHERE id = ${configId}
-      `;
+      `, "row");
       expect(row.deleted_at).toBeNull();
     });
 
@@ -518,9 +519,9 @@ describe("song-pedal-config-service", () => {
     }
 
     async function readPedal(pedalId: string): Promise<Record<string, unknown>> {
-      const [row] = await getDb()<{ is_editable: boolean; parameters: unknown; updated_at: unknown }[]>`
+      const row = first(await getDb()<{ is_editable: boolean; parameters: unknown; updated_at: unknown }[]>`
         SELECT is_editable, parameters, updated_at FROM pedal_catalog WHERE id = ${pedalId}
-      `;
+      `, "row");
       return {
         is_editable: row.is_editable,
         parameters: row.parameters,
@@ -546,7 +547,7 @@ describe("song-pedal-config-service", () => {
         expect((await readConfig(configId)).config).toEqual(expected);
 
         const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-        expect(after[0].c).toBe(before[0].c);
+        expect(first(after, "after").c).toBe(first(before, "before").c);
       }
     });
 
@@ -586,9 +587,9 @@ describe("song-pedal-config-service", () => {
       const { userId, songId, configId } = await seedPatchCase("r1-e");
       const db = getDb();
       await db`UPDATE song_pedal_configs SET updated_at = NOW() - INTERVAL '1 hour' WHERE id = ${configId}`;
-      const [before] = await db<{ created_at: unknown; updated_at: unknown }[]>`
+      const before = first(await db<{ created_at: unknown; updated_at: unknown }[]>`
         SELECT created_at, updated_at FROM song_pedal_configs WHERE id = ${configId}
-      `;
+      `, "before");
 
       const dto = await updateSongPedalConfig(userId, songId, configId, { config: { gain: 7 } });
 
@@ -608,9 +609,9 @@ describe("song-pedal-config-service", () => {
 
       expect(dto.config).toEqual(stored);
       expect(new Date(dto.updatedAt).getTime()).toBeGreaterThan(Date.parse("2020-01-01T00:00:00Z"));
-      const [row] = await db<{ updated_at: unknown }[]>`
+      const row = first(await db<{ updated_at: unknown }[]>`
         SELECT updated_at FROM song_pedal_configs WHERE id = ${configId}
-      `;
+      `, "row");
       expect(new Date(String(row!.updated_at)).getTime()).toBeGreaterThan(
         Date.parse("2020-01-01T00:00:00Z"),
       );
@@ -912,12 +913,12 @@ describe("song-pedal-config-service", () => {
           config,
         });
         expect(result.config).toEqual(config);
-        const [row] = await db<{ config: unknown }[]>`
+        const row = first(await db<{ config: unknown }[]>`
           SELECT config FROM song_pedal_configs WHERE id = ${result.id}
-        `;
+        `, "row");
         expect(row.config).toEqual(config);
         const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-        expect(after[0].c).toBe(before[0].c + 1);
+        expect(first(after, "after").c).toBe(first(before, "before").c + 1);
       }
     });
 
@@ -938,7 +939,7 @@ describe("song-pedal-config-service", () => {
         message: 'config is missing parameters: "gain", "boost", "mode"',
       });
       const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-      expect(after[0].c).toBe(before[0].c);
+      expect(first(after, "after").c).toBe(first(before, "before").c);
     });
 
     test("b, c, d: a partial or empty config -> 400 naming the missing keys, no row inserted (R6)", async () => {
@@ -965,7 +966,7 @@ describe("song-pedal-config-service", () => {
           }),
         ).rejects.toMatchObject({ status: 400, message });
         const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-        expect(after[0].c).toBe(before[0].c);
+        expect(first(after, "after").c).toBe(first(before, "before").c);
       }
     });
 
@@ -1011,7 +1012,7 @@ describe("song-pedal-config-service", () => {
           }),
         ).rejects.toBeInstanceOf(SongPedalConfigError);
         const after = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
-        expect(after[0].c).toBe(before[0].c);
+        expect(first(after, "after").c).toBe(first(before, "before").c);
       }
     });
   });
@@ -1076,11 +1077,11 @@ describe("song-pedal-config-service", () => {
       const { pedalId } = await seedTypedPedal([
         { key: "gain", label: "Gain", type: "knob", min: 0, max: 10 },
       ]);
-      const [direct] = await getDb()<{ id: string }[]>`
+      const direct = first(await getDb()<{ id: string }[]>`
         INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config)
         VALUES (${songId}, ${userId}, ${pedalId}, 'Old freeform', ${JSON.stringify({ gain: 99 })}::text::jsonb)
         RETURNING id
-      `;
+      `, "direct");
 
       const listed = await listSongPedalConfigs(userId, songId);
       const row = listed.find((c) => c.id === direct.id);

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { first, must } from "./testing/must";
 import { getDb } from "./db/client";
 import { issueToken } from "./auth/jwt";
 import { MAX_EXTRA_CONFIG_BYTES } from "./songs/song-service";
@@ -7,12 +8,12 @@ import { loadFixture, PRESET_FIXTURES } from "./songs/fixtures";
 import { resolveAllowedOrigins } from "./config/stage";
 import app from "./index";
 
-const allowedOrigin = resolveAllowedOrigins()[0];
+const allowedOrigin = must(resolveAllowedOrigins()[0], "an allowed CORS origin");
 
 const fixtureBytes = await Promise.all(PRESET_FIXTURES.map((f) => loadFixture(f.file)));
 
 function presetPart(index = 0, filename = "p.prst"): File {
-  return new File([new Uint8Array(fixtureBytes[index]!)], filename, {
+  return new File([new Uint8Array(must(fixtureBytes[index], "fixture bytes"))], filename, {
     type: "application/octet-stream",
   });
 }
@@ -30,12 +31,12 @@ describe("GET /songs/:id/files/:kind (R1, R2, R3, R4)", () => {
   test("end-to-end round trip: preset + ir bytes match headers + bodies", async () => {
     const db = getDb();
     const email = `getfile-e2e-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
-    const presetBytes = new Uint8Array(fixtureBytes[0]!);
+    const presetBytes = new Uint8Array(must(fixtureBytes[0], "fixture bytes"));
     const irZeroBytes = new Uint8Array([100, 101]);
     const irOneBytes = new Uint8Array([200, 201, 202]);
 
@@ -92,9 +93,9 @@ describe("GET /songs hasCover (F28)", () => {
   test("list items flag cover presence and agree with GET /songs/:id/files/cover", async () => {
     const db = getDb();
     const email = `cover-list-e2e-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash, plan) VALUES (${email}, 'x', 'premium') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "premium");
     const auth = { Authorization: `Bearer ${token}` };
 
@@ -154,9 +155,9 @@ describe("POST /pedals end-to-end via app.request (R1)", () => {
   test("multipart FormData with name + image returns 201 with pedal shape (no reference_image_key)", async () => {
     const db = getDb();
     const email = `pedal-e2e-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const fd = new FormData();
@@ -195,12 +196,12 @@ describe("GET /pedals shared catalog across users (R6)", () => {
     const db = getDb();
     const emailA = `pedal-shared-A-${crypto.randomUUID()}@example.com`;
     const emailB = `pedal-shared-B-${crypto.randomUUID()}@example.com`;
-    const [userA] = await db<{ id: string }[]>`
+    const userA = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${emailA}, 'x') RETURNING id
-    `;
-    const [userB] = await db<{ id: string }[]>`
+    `, "userA");
+    const userB = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${emailB}, 'x') RETURNING id
-    `;
+    `, "userB");
     const tokenA = await issueToken(userA.id, "free");
     const tokenB = await issueToken(userB.id, "free");
 
@@ -237,14 +238,14 @@ describe("GET /pedals/:id/image (serve_pedal_catalog_reference_image)", () => {
 
   test("another user gets the uploaded bytes with the stored Content-Type; 404 after soft delete", async () => {
     const db = getDb();
-    const [userA] = await db<{ id: string }[]>`
+    const userA = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash)
       VALUES (${`pedal-img-A-${crypto.randomUUID()}@example.com`}, 'x') RETURNING id
-    `;
-    const [userB] = await db<{ id: string }[]>`
+    `, "userA");
+    const userB = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash)
       VALUES (${`pedal-img-B-${crypto.randomUUID()}@example.com`}, 'x') RETURNING id
-    `;
+    `, "userB");
     const tokenA = await issueToken(userA.id, "free");
     const tokenB = await issueToken(userB.id, "free");
     const imageBytes = new Uint8Array([255, 216, 255, 224, 1, 2, 3]);
@@ -282,10 +283,10 @@ describe("GET /pedals/:id/image (serve_pedal_catalog_reference_image)", () => {
 describe("POST /pedals rejects non-raster image types (serve_pedal_catalog_reference_image)", () => {
   test("text/html and image/svg+xml -> 400 JSON error", async () => {
     const db = getDb();
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash)
       VALUES (${`pedal-mime-${crypto.randomUUID()}@example.com`}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user!.id, "free");
 
     for (const [filename, type] of [["x.html", "text/html"], ["x.svg", "image/svg+xml"]]) {
@@ -342,12 +343,12 @@ describe("/songs/:id/pedals auth (R9)", () => {
 
 async function seedSongAndPedal(userId: string): Promise<{ songId: string; pedalId: string }> {
   const db = getDb();
-  const [song] = await db<{ id: string }[]>`
+  const song = first(await db<{ id: string }[]>`
     INSERT INTO songs (user_id, name) VALUES (${userId}, 'E2E Song') RETURNING id
-  `;
-  const [pedal] = await db<{ id: string }[]>`
+  `, "song");
+  const pedal = first(await db<{ id: string }[]>`
     INSERT INTO pedal_catalog (name, brand, reference_image_key) VALUES ('E2E Pedal', 'Test Brand', NULL) RETURNING id
-  `;
+  `, "pedal");
   return { songId: song.id, pedalId: pedal.id };
 }
 
@@ -355,9 +356,9 @@ describe("POST /songs/:id/pedals end-to-end via app.request (R1)", () => {
   test("JSON body with label + pedal_catalog_id + config returns 201 with expected shape", async () => {
     const db = getDb();
     const email = `spc-e2e-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
     const { songId, pedalId } = await seedSongAndPedal(user.id);
 
@@ -399,12 +400,12 @@ describe("POST /songs/:id/pedals as foreign user -> 404 (R3)", () => {
     const db = getDb();
     const emailA = `spc-iso-A-${crypto.randomUUID()}@example.com`;
     const emailB = `spc-iso-B-${crypto.randomUUID()}@example.com`;
-    const [userA] = await db<{ id: string }[]>`
+    const userA = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${emailA}, 'x') RETURNING id
-    `;
-    const [userB] = await db<{ id: string }[]>`
+    `, "userA");
+    const userB = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${emailB}, 'x') RETURNING id
-    `;
+    `, "userB");
     const tokenB = await issueToken(userB.id, "free");
     const { songId: songA, pedalId } = await seedSongAndPedal(userA.id);
 
@@ -426,12 +427,12 @@ describe("GET /songs/:id/pedals per-user isolation (R10)", () => {
     const db = getDb();
     const emailA = `spc-cross-A-${crypto.randomUUID()}@example.com`;
     const emailB = `spc-cross-B-${crypto.randomUUID()}@example.com`;
-    const [userA] = await db<{ id: string }[]>`
+    const userA = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${emailA}, 'x') RETURNING id
-    `;
-    const [userB] = await db<{ id: string }[]>`
+    `, "userA");
+    const userB = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${emailB}, 'x') RETURNING id
-    `;
+    `, "userB");
     const tokenA = await issueToken(userA.id, "free");
 
     const { songId: songA, pedalId } = await seedSongAndPedal(userA.id);
@@ -448,11 +449,11 @@ describe("GET /songs/:id/pedals per-user isolation (R10)", () => {
     expect(createA.status).toBe(201);
     const aConfigId = ((await createA.json()) as { id: string }).id;
 
-    const [bConfig] = await db<{ id: string }[]>`
+    const bConfig = first(await db<{ id: string }[]>`
       INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label)
       VALUES (${songB}, ${userB.id}, ${pedalId}, 'B config (same shared pedal)')
       RETURNING id
-    `;
+    `, "bConfig");
 
     const listRes = await app.request(`/songs/${songA}/pedals`, {
       headers: { Authorization: `Bearer ${tokenA}` },
@@ -470,9 +471,9 @@ describe("POST then DELETE then GET round trip (R12)", () => {
   test("after DELETE the config no longer appears in GET /songs/:id/pedals", async () => {
     const db = getDb();
     const email = `spc-del-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
     const { songId, pedalId } = await seedSongAndPedal(user.id);
 
@@ -511,9 +512,9 @@ describe("POST /songs oversized extra_config -> 400 (R4)", () => {
   test("end-to-end multipart request with extra_config byte length > MAX_EXTRA_CONFIG_BYTES returns 400", async () => {
     const db = getDb();
     const email = `oversize-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const oversized = `{"note":"${"x".repeat(MAX_EXTRA_CONFIG_BYTES)}"}`;
@@ -543,9 +544,9 @@ describe("POST /songs then GET /songs/:id extra_config round-trip (R2)", () => {
   test("nontrivial extra_config JSON object round-trips through the full HTTP stack unchanged", async () => {
     const db = getDb();
     const email = `rt-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const original = {
@@ -636,9 +637,9 @@ describe("unknown-route guard end-to-end against real app (R1, R2, R5, R6, R8, R
   test("GET /definitely-not-a-route with a valid token -> 404 JSON {error:'Not found'}", async () => {
     const db = getDb();
     const email = `unk-guard-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const res = await app.request("/definitely-not-a-route", {
@@ -656,9 +657,9 @@ describe("unknown-route guard end-to-end against real app (R1, R2, R5, R6, R8, R
   test("PUT /songs (method mismatch on known path) with a valid token -> 404 JSON {error:'Not found'}", async () => {
     const db = getDb();
     const email = `unk-mismatch-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const res = await app.request("/songs", {
@@ -692,9 +693,9 @@ async function makeUserToken(
 ): Promise<{ userId: string; token: string }> {
   const db = getDb();
   const email = `${prefix}-${crypto.randomUUID()}@example.com`;
-  const [user] = await db<{ id: string }[]>`
+  const user = first(await db<{ id: string }[]>`
     INSERT INTO users (email, password_hash, plan) VALUES (${email}, 'x', ${plan}) RETURNING id
-  `;
+  `, "user");
   return { userId: user!.id, token: await issueToken(user!.id, plan) };
 }
 
@@ -757,10 +758,10 @@ describe("POST /songs ignores pedal_preset_name parts (multiple_presets_per_song
     expect(withBody.presets[0]!.name).toBe(PRESET_FIXTURES[1].name);
     expect(withBody).not.toHaveProperty("pedalPresetName");
 
-    const [row] = await db<{ pedal_preset_name: string }[]>`
+    const row = first(await db<{ pedal_preset_name: string }[]>`
       SELECT pedal_preset_name FROM song_files
       WHERE song_id = ${withBody.id} AND kind = 'preset' AND deleted_at IS NULL
-    `;
+    `, "row");
     expect(row!.pedal_preset_name).toBe(PRESET_FIXTURES[1].name);
 
     const withoutRes = await postSong(token, build(false));
@@ -807,12 +808,12 @@ describe("GET /songs/:id/files/preset with several presets (multiple_presets_per
       const res = await app.request(`/songs/${song.id}/files/preset?sort_order=${i}`, { headers: auth });
       expect(res.status).toBe(200);
       expect(res.headers.get("Content-Disposition")).toBe(`attachment; filename="${f.file}"`);
-      expect(new Uint8Array(await res.arrayBuffer())).toEqual(fixtureBytes[i]);
+      expect<Uint8Array>(new Uint8Array(await res.arrayBuffer())).toEqual(must(fixtureBytes[i], "fixture bytes"));
     }
 
     const dflt = await app.request(`/songs/${song.id}/files/preset`, { headers: auth });
     expect(dflt.status).toBe(200);
-    expect(new Uint8Array(await dflt.arrayBuffer())).toEqual(fixtureBytes[0]);
+    expect<Uint8Array>(new Uint8Array(await dflt.arrayBuffer())).toEqual(must(fixtureBytes[0], "fixture bytes"));
 
     const missing = await app.request(`/songs/${song.id}/files/preset?sort_order=3`, { headers: auth });
     expect(missing.status).toBe(404);
@@ -854,7 +855,7 @@ describe("no mutation of an existing song's presets (multiple_presets_per_song R
     expect(await snapshot()).toEqual(before);
     for (const [i] of PRESET_FIXTURES.entries()) {
       const res = await app.request(`/songs/${song.id}/files/preset?sort_order=${i}`, { headers: auth });
-      expect(new Uint8Array(await res.arrayBuffer())).toEqual(fixtureBytes[i]);
+      expect<Uint8Array>(new Uint8Array(await res.arrayBuffer())).toEqual(must(fixtureBytes[i], "fixture bytes"));
     }
     const getRes = await app.request(`/songs/${song.id}`, { headers: auth });
     const fetched = (await getRes.json()) as SongBody;
@@ -903,9 +904,9 @@ describe("POST /songs plan-tier limits over HTTP (plan_tiers R7, R11, R14, R15, 
     expect(body.plan).toBe("free");
     expect(body.limit).toBe(1);
 
-    const [{ c }] = await getDb()<{ c: number }[]>`
+    const { c } = first(await getDb()<{ c: number }[]>`
       SELECT COUNT(*)::int AS c FROM songs WHERE user_id = ${userId}
-    `;
+    `, "row");
     expect(c).toBe(0);
   });
 
@@ -1001,17 +1002,17 @@ describe("over-limit data stays readable after a downgrade (plan_tiers R27, R28,
         headers: auth,
       });
       expect(res.status).toBe(200);
-      expect(new Uint8Array(await res.arrayBuffer())).toEqual(fixtureBytes[i]);
+      expect<Uint8Array>(new Uint8Array(await res.arrayBuffer())).toEqual(must(fixtureBytes[i], "fixture bytes"));
     }
   });
 });
 
 async function makeAdminToken(): Promise<{ userId: string; token: string }> {
   const email = `admin-${crypto.randomUUID()}@example.com`;
-  const [user] = await getDb()<{ id: string }[]>`
+  const user = first(await getDb()<{ id: string }[]>`
     INSERT INTO users (email, password_hash, plan, role)
     VALUES (${email}, 'x', 'free', 'admin') RETURNING id
-  `;
+  `, "user");
   return { userId: user!.id, token: await issueToken(user!.id, "free") };
 }
 
@@ -1033,7 +1034,7 @@ async function targetState(userId: string): Promise<{ plan: string; role: string
 }
 
 async function dbClock(): Promise<Date> {
-  const [row] = await getDb()<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  const row = first(await getDb()<{ now: Date }[]>`SELECT clock_timestamp() AS now`, "row");
   return new Date(row!.now);
 }
 
@@ -1111,9 +1112,9 @@ describe("PATCH /admin/users/:id/plan (plan_management_admin)", () => {
     const res = await patchPlan(admin.token, unknown, JSON.stringify({ plan: "basic" }));
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: "user not found" });
-    const [row] = await getDb()<{ c: number }[]>`
+    const row = first(await getDb()<{ c: number }[]>`
       SELECT COUNT(*)::int AS c FROM plan_changes WHERE user_id = ${unknown}
-    `;
+    `, "row");
     expect(row!.c).toBe(0);
 
     const target = await makeUserToken("admin-deleted", "free");
@@ -1188,9 +1189,9 @@ describe("GET /admin/users?email= (plan_management_admin R35, R36, R37)", () => 
   test("existing email -> 200 user body (R35)", async () => {
     const admin = await makeAdminToken();
     const email = `lookup-${crypto.randomUUID()}@example.com`;
-    const [user] = await getDb()<{ id: string }[]>`
+    const user = first(await getDb()<{ id: string }[]>`
       INSERT INTO users (email, password_hash, plan) VALUES (${email}, 'x', 'basic') RETURNING id
-    `;
+    `, "user");
     const res = await lookup(admin.token, `?email=${encodeURIComponent(email)}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: user!.id, email, plan: "basic", role: "user" });
@@ -1217,9 +1218,9 @@ describe("GET /admin/users?email= (plan_management_admin R35, R36, R37)", () => 
   test("padded, upper-cased email -> 200 with the stored body (email_lowercase_normalization R11, supersedes plan_management_admin R35)", async () => {
     const admin = await makeAdminToken();
     const email = `lookup-ci-${crypto.randomUUID()}@example.com`;
-    const [user] = await getDb()<{ id: string }[]>`
+    const user = first(await getDb()<{ id: string }[]>`
       INSERT INTO users (email, password_hash, plan) VALUES (${email}, 'x', 'basic') RETURNING id
-    `;
+    `, "user");
     const res = await lookup(admin.token, `?email=${encodeURIComponent(`  ${email.toUpperCase()} `)}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: user!.id, email, plan: "basic", role: "user" });
@@ -1325,7 +1326,7 @@ describe("block_soft_deleted_users_auth — protected routes lose access on soft
 // F21: HTTP-level tests for POST/PUT/DELETE /songs/:id/presets[/:sortOrder].
 
 function newNamePreset(name: string, filename = "new.prst"): File {
-  const bytes = new Uint8Array(fixtureBytes[0]!);
+  const bytes = new Uint8Array(must(fixtureBytes[0], "fixture bytes"));
   bytes[25] = 0;
   for (let i = 0; i < 16; i++) bytes[25 + i] = 0;
   for (let i = 0; i < Math.min(name.length, 16); i++) bytes[25 + i] = name.charCodeAt(i);
@@ -1403,9 +1404,9 @@ describe("POST/PUT/DELETE /songs/:id/presets round trip (F21 R5, R9, R24, R33)",
   test("end-to-end: POST 201 -> PUT 200 -> DELETE 204 -> GET /songs/:id shows expected presets, error bodies are {error}", async () => {
     const db = getDb();
     const email = `f21-e2e-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash, plan) VALUES (${email}, 'x', 'premium') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "premium");
 
     const seedFd = new FormData();
@@ -1553,9 +1554,9 @@ describe("POST /pedals typed parameters end-to-end (F22 R1, R3)", () => {
   test("multipart FormData with parameters JSON part returns 201 with parameters in the body and in GET /pedals (R1-a, R3-a, R3-b)", async () => {
     const db = getDb();
     const email = `pedal-typed-e2e-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const parameters = [
@@ -1602,9 +1603,9 @@ describe("POST /pedals typed parameters end-to-end (F22 R1, R3)", () => {
   test("parameters part sent twice -> 400 (R2-c)", async () => {
     const db = getDb();
     const email = `pedal-twice-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const fd = new FormData();
@@ -1625,18 +1626,18 @@ describe("POST /pedals typed parameters end-to-end (F22 R1, R3)", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "parameters must be a single JSON field" });
 
-    const [{ c }] = await db<{ c: number }[]>`
+    const { c } = first(await db<{ c: number }[]>`
       SELECT COUNT(*)::int AS c FROM pedal_catalog WHERE name = 'Twice'
-    `;
+    `, "row");
     expect(c).toBe(0);
   });
 
   test("parameters part sent as a file -> 400, no row (R2-c)", async () => {
     const db = getDb();
     const email = `pedal-paramfile-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
     const name = `ParamFile-${crypto.randomUUID()}`;
 
@@ -1660,9 +1661,9 @@ describe("POST /pedals typed parameters end-to-end (F22 R1, R3)", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "parameters must be a single JSON field" });
 
-    const [{ c }] = await db<{ c: number }[]>`
+    const { c } = first(await db<{ c: number }[]>`
       SELECT COUNT(*)::int AS c FROM pedal_catalog WHERE name = ${name}
-    `;
+    `, "row");
     expect(c).toBe(0);
   });
 });
@@ -1671,9 +1672,9 @@ describe("POST /pedals stores brand and description and GET /pedals returns the 
   async function seedUser(): Promise<{ userId: string; token: string }> {
     const db = getDb();
     const email = `pedal-meta-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user!.id, "free");
     return { userId: user!.id, token };
   }
@@ -1767,14 +1768,14 @@ describe("POST /songs/:id/pedals against a typed pedal end-to-end (F22 R5)", () 
   }> {
     const db = getDb();
     const email = `pedal-typed-spc-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash, plan) VALUES (${email}, 'x', 'premium') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "premium");
-    const [song] = await db<{ id: string }[]>`
+    const song = first(await db<{ id: string }[]>`
       INSERT INTO songs (user_id, name) VALUES (${user.id}, 'Typed Song') RETURNING id
-    `;
-    const [pedal] = await db<{ id: string }[]>`
+    `, "song");
+    const pedal = first(await db<{ id: string }[]>`
       INSERT INTO pedal_catalog (name, brand, reference_image_key, parameters)
       VALUES (
         'Typed Pedal',
@@ -1786,7 +1787,7 @@ describe("POST /songs/:id/pedals against a typed pedal end-to-end (F22 R5)", () 
         ])}::jsonb
       )
       RETURNING id
-    `;
+    `, "pedal");
     return { token, songId: song.id, pedalId: pedal.id };
   }
 
@@ -1809,7 +1810,7 @@ describe("POST /songs/:id/pedals against a typed pedal end-to-end (F22 R5)", () 
     expect(notInteger.status).toBe(400);
 
     const db = getDb();
-    const [{ c: c0 }] = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
+    const { c: c0 } = first(await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`, "row");
 
     const ok = await app.request(`/songs/${songId}/pedals`, {
       method: "POST",
@@ -1824,7 +1825,7 @@ describe("POST /songs/:id/pedals against a typed pedal end-to-end (F22 R5)", () 
     const body = (await ok.json()) as { config: Record<string, unknown> };
     expect(body.config).toEqual({ level: 5, boost: true });
 
-    const [{ c: c1 }] = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
+    const { c: c1 } = first(await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`, "row");
     expect(c1).toBe(c0 + 1);
   });
 });
@@ -1838,14 +1839,14 @@ describe("PATCH /songs/:id/pedals/:configId (update_a_song_pedal_s_parameter_val
   }> {
     const db = getDb();
     const email = `spc-patch-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash) VALUES (${email}, 'x') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
-    const [song] = await db<{ id: string }[]>`
+    const song = first(await db<{ id: string }[]>`
       INSERT INTO songs (user_id, name) VALUES (${user.id}, 'Patch Song') RETURNING id
-    `;
-    const [pedal] = await db<{ id: string }[]>`
+    `, "song");
+    const pedal = first(await db<{ id: string }[]>`
       INSERT INTO pedal_catalog (name, brand, reference_image_key, parameters)
       VALUES (
         'Typed Pedal',
@@ -1857,8 +1858,8 @@ describe("PATCH /songs/:id/pedals/:configId (update_a_song_pedal_s_parameter_val
         ])}::jsonb
       )
       RETURNING id
-    `;
-    const [config] = await db<{ id: string }[]>`
+    `, "pedal");
+    const config = first(await db<{ id: string }[]>`
       INSERT INTO song_pedal_configs (song_id, user_id, pedal_catalog_id, label, config)
       VALUES (
         ${song.id},
@@ -1868,7 +1869,7 @@ describe("PATCH /songs/:id/pedals/:configId (update_a_song_pedal_s_parameter_val
         ${JSON.stringify({ level: 5, boost: true })}::text::jsonb
       )
       RETURNING id
-    `;
+    `, "config");
     return { token, songId: song.id, pedalId: pedal.id, configId: config.id };
   }
 
@@ -1911,7 +1912,7 @@ describe("PATCH /songs/:id/pedals/:configId (update_a_song_pedal_s_parameter_val
   test("b: POSTing a config that omits a defined parameter -> 400, no row inserted (R6 b)", async () => {
     const { token, songId, pedalId } = await seedTypedOwnerSongAndConfig();
     const db = getDb();
-    const [{ c: c0 }] = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
+    const { c: c0 } = first(await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`, "row");
 
     const res = await app.request(`/songs/${songId}/pedals`, {
       method: "POST",
@@ -1922,7 +1923,7 @@ describe("PATCH /songs/:id/pedals/:configId (update_a_song_pedal_s_parameter_val
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: 'config is missing parameters: "boost"' });
 
-    const [{ c: c1 }] = await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`;
+    const { c: c1 } = first(await db<{ c: number }[]>`SELECT COUNT(*)::int AS c FROM song_pedal_configs`, "row");
     expect(c1).toBe(c0);
   });
 });
@@ -1931,9 +1932,9 @@ describe("POST /songs/:id/presets plan-limit 402 body shape (F21 R18)", () => {
   test("free user with 1 preset -> 402 with exactly {error, code, plan, limit}", async () => {
     const db = getDb();
     const email = `f21-plan-${crypto.randomUUID()}@example.com`;
-    const [user] = await db<{ id: string }[]>`
+    const user = first(await db<{ id: string }[]>`
       INSERT INTO users (email, password_hash, plan) VALUES (${email}, 'x', 'free') RETURNING id
-    `;
+    `, "user");
     const token = await issueToken(user.id, "free");
 
     const seedFd = new FormData();

@@ -124,6 +124,7 @@ describe("createStorageAdapter", () => {
         dev: {
           db: { provider: "postgres", connectionEnv: "DATABASE_URL" },
           storage: { provider: "local-fs", dirEnv: "STORAGE_DIR", defaultDir: dir },
+          cors: { allowedOriginsEnv: "CORS_ALLOWED_ORIGINS" },
         },
       };
       const adapter = createStorageAdapter("dev", config, {});
@@ -147,6 +148,7 @@ describe("createStorageAdapter", () => {
         staging: {
           db: { provider: "postgres", connectionEnv: "DATABASE_URL" },
           storage: { provider: "local-fs", dirEnv: "STORAGE_DIR", defaultDir: dir },
+          cors: { allowedOriginsEnv: "CORS_ALLOWED_ORIGINS" },
         },
       };
       const adapter = createStorageAdapter("staging", config, {});
@@ -167,6 +169,7 @@ describe("createStorageAdapter", () => {
       dev: {
         db: { provider: "postgres", connectionEnv: "DATABASE_URL" },
         storage: { provider: "s3", dirEnv: "STORAGE_DIR" },
+        cors: { allowedOriginsEnv: "CORS_ALLOWED_ORIGINS" },
       },
       staging: makeFixture().staging,
       main: makeFixture().main,
